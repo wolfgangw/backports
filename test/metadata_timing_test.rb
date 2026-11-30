@@ -48,7 +48,7 @@ class MetadataTimingTest < Minitest::Test
       write_package
       result = inspect_fixture
       assert_empty result[:errors]
-      assert_includes result[:inspection_run].compositions.values.first.summary, "00:00:09:00"
+      assert_includes result[:inspection_run].compositions.values.first.summary, "00:00:09+00"
     end
   end
 
@@ -84,7 +84,7 @@ class MetadataTimingTest < Minitest::Test
       write_cpl(reels: [reference('MainPicture', 4, duration: '120', entry: '24') + reference('MainSound', 5, duration: '120', entry: '24')])
       write_package
       summary = inspect_fixture[:inspection_run].compositions.values.first.summary
-      assert_includes summary, '00:00:05:00 (0.08 min)'
+      assert_includes summary, '00:00:05+00 (0.08 min)'
     end
   end
 

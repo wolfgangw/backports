@@ -36,8 +36,13 @@ module DcpInspect
         seconds, frames = count.divmod(rate.numerator)
         minutes, seconds = seconds.divmod(60)
         hours, minutes = minutes.divmod(60)
-        format('%02d:%02d:%02d:%02d', hours, minutes, seconds, frames)
+        format('%02d:%02d:%02d+%02d', hours, minutes, seconds, frames)
       end
+
+      def format_position(seconds, edit_rate)
+        return "#{format('%.3f', seconds)} s" unless edit_rate
+        format_units((seconds * edit_rate).floor, edit_rate)
+       end
     end
   end
 end

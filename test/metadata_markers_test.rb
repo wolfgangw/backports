@@ -77,4 +77,12 @@ class MetadataMarkersTest < Minitest::Test
       assert result[:errors].any? { |m| m.include?('does not correspond to IntrinsicDuration') }
     end
   end
+
+  def test_marker_positions_are_displayed_as_timecode
+    timing = DcpInspect::Inspection::Timing
+    assert_equal '01:16:15+16', timing.format_position(Rational('13727/3'), Rational(24))
+    assert_equal '00:00:09+46', timing.format_position(Rational('239/24'), Rational(48))
+    assert_equal '00:00:00+00', timing.format_position(Rational('1/25'), Rational(24))
+    assert_equal '10.000 s', timing.format_position(Rational('10/1'), nil)
+  end
 end
