@@ -12,6 +12,7 @@ module DcpInspect
           when MStr::Atmos then :iab
           end
           return nil unless kind
+          return nil if kind == :jpeg2000 && options.jpeg2000_headers == false
           @media_inspections ||= {}
           @media_inspections[path] ||= begin
             if meta['EncryptedEssence'] == 'Yes'
