@@ -16,12 +16,14 @@ class MetadataMarkersTest < Minitest::Test
     with_inspection_fixture do
       write_cpl(reels: groups.map { |group| reference('MainPicture', 4) + reference('MainSound', 5) + group })
       write_package
-      yield inspect_fixture
+      stdout = StringIO.new
+      yield inspect_fixture(stdout: stdout), stdout.string
     end
   end
 
   def test_valid_markers_do_not_require_a_track_file
-    run_markers(markers([['FFOC', 0], ['LFOC', 239]])) do |result|
+    run_markers(markers([['FFOC', 0], ['LFOC', 239]])) do |result, report|
+      assert_includes report, 'Marker LFOC: reel 1, offset 239, composition position 00:00:09:23'
       assert_empty result[:errors]
       check = result[:inspection_run].compositions.values.first.checks.find { |c| c.kind == :markers }
       assert_equal :ok, check.status
@@ -80,9 +82,10 @@ class MetadataMarkersTest < Minitest::Test
 
   def test_marker_positions_are_displayed_as_timecode
     timing = DcpInspect::Inspection::Timing
-    assert_equal '01:16:15+16', timing.format_position(Rational('13727/3'), Rational(24))
-    assert_equal '00:00:09+46', timing.format_position(Rational('239/24'), Rational(48))
-    assert_equal '00:00:00+00', timing.format_position(Rational('1/25'), Rational(24))
+    assert_equal '01:16:15:16', timing.format_position(Rational('13727/3'), Rational(24))
+    assert_equal '00:00:09:46', timing.format_position(Rational('239/24'), Rational(48))
+    assert_equal '0.040 s', timing.format_position(Rational('1/25'), Rational(24))
+    assert_equal '1.001 s', timing.format_position(Rational(1001, 1000), Rational(24000, 1001))
     assert_equal '10.000 s', timing.format_position(Rational('10/1'), nil)
   end
 end
