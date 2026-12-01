@@ -12,7 +12,9 @@ module DcpInspect
           when MStr::Atmos then :iab
           end
           return nil unless kind
-          return nil if kind == :jpeg2000 && options.jpeg2000_headers == false
+          if kind == :jpeg2000 && options.j2k_headers == false
+            return { kind: kind, skipped: 'J2K header inspection skipped by request (--nj)' }
+          end
           @media_inspections ||= {}
           @media_inspections[path] ||= begin
             if meta['EncryptedEssence'] == 'Yes'

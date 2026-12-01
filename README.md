@@ -175,7 +175,9 @@ ST 429-2 Annex A error for SMPTE; invalid counts, the supported 16-channel limit
 and declared static SMPTE channel-configuration capacity are checked separately.
 Silence in unused channels is not a channel-count failure.
 
-JPEG2000 inspection walks every plaintext codestream's headers and tile-part
+Use `--nj` or `--no-j2k-headers` to skip J2K codestream header inspection.
+MXF descriptor checks and IAB/Atmos inspection still run. The Ruby API accepts
+`j2k_headers: false`. By default, JPEG2000 inspection walks every plaintext codestream's headers and tile-part
 boundaries, checking cinema profile fields, dimensions, component precision,
 coding parameters, progression, and tile-part lengths against the MXF metadata.
 The SIZ profile, dimensions, image origins, tile dimensions and tile origins

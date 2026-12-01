@@ -25,7 +25,7 @@ module DcpInspect
         options.check_hashes_limit = configuration.hash_limit || :no_limit
         options.image_analysis = configuration.image_analysis
         options.audio_analysis = configuration.audio_analysis
-        options.jpeg2000_headers = configuration.jpeg2000_headers
+        options.j2k_headers = configuration.j2k_headers
         options.schema_validate = configuration.schema_validate
         options.as_asset_store = configuration.as_asset_store
         options.verbosity = configuration.verbosity
@@ -41,7 +41,7 @@ module DcpInspect
           check_hashes_limit: :no_limit,
           image_analysis: false,
           audio_analysis: true,
-          jpeg2000_headers: true,
+          j2k_headers: true,
           schema_validate: true,
           as_asset_store: false,
           verbosity: %w[debug dev],
@@ -70,8 +70,8 @@ module DcpInspect
             options.image_analysis = false
           end
           parser.on("--na", "--no-audio-analysis", "No audio analysis") { options.audio_analysis = false }
-          parser.on("--nj", "--no-jpeg2000-headers", "No JPEG2000 header inspection") do
-            options.jpeg2000_headers = false
+          parser.on("--nj", "--no-j2k-headers", "Skip J2K codestream header inspection") do
+            options.j2k_headers = false
           end
           parser.on("--no-schema", "Skip schema checks") { options.schema_validate = false }
           parser.on("-s", "--as-asset-store", "Merge all collected AssetMap dictionaries") do

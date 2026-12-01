@@ -5,7 +5,7 @@ module DcpInspect
     VERBOSITY_CHOICES = %w[quiet errors hints siginfo info cpl debug dev trace_func].freeze
 
     attr_accessor :check_hashes, :hash_limit, :skip_png_hashes, :image_analysis, :audio_analysis,
-                  :jpeg2000_headers, :schema_validate, :as_asset_store, :verbosity, :tui,
+                  :j2k_headers, :schema_validate, :as_asset_store, :verbosity, :tui,
                   :dump_model
 
     def initialize(
@@ -13,7 +13,7 @@ module DcpInspect
       hash_limit: nil,
       skip_png_hashes: false,
       image_analysis: false,
-      jpeg2000_headers: true,
+      j2k_headers: true,
       audio_analysis: true,
       schema_validate: true,
       as_asset_store: false,
@@ -26,7 +26,7 @@ module DcpInspect
       @skip_png_hashes = skip_png_hashes
       @image_analysis = image_analysis
       @audio_analysis = audio_analysis
-      @jpeg2000_headers = jpeg2000_headers
+      @j2k_headers = j2k_headers
       @schema_validate = schema_validate
       @as_asset_store = as_asset_store
       @verbosity = Array(verbosity).map(&:to_s)
@@ -46,7 +46,7 @@ module DcpInspect
       arguments.concat(["--hash-limit", hash_limit.to_s]) if hash_limit
       arguments << "--no-image-analysis" unless image_analysis
       arguments << "--no-audio-analysis" unless audio_analysis
-      arguments << "--no-jpeg2000-headers" unless jpeg2000_headers
+      arguments << "--no-j2k-headers" unless j2k_headers
       arguments << "--no-schema" unless schema_validate
       arguments << "--as-asset-store" if as_asset_store
       arguments.concat(["--verbosity", verbosity.join(",")]) unless verbosity.empty?
