@@ -33,6 +33,29 @@ class MediaInspectionTest < Minitest::Test
     end
   end
 
+  def test_j2k_opt_out_bypasses_the_codestream_scanner
+    with_inspection_fixture do
+      picture_track(bad: true)
+      write_package
+      scanner = DcpInspect::Inspection::Jpeg2000Headers
+      guard = TracePoint.new(:call) do |event|
+        flunk 'J2K scanner called despite opt-out' if event.method_id == :inspect_track && scanner.equal?(event.self)
+      end
+      %w[--nj --no-j2k-headers].each do |flag|
+        result = guard.enable { inspect_fixture(flag) }
+        check = result[:inspection_run].compositions.values.first.checks.find { |entry| entry.kind == :jpeg2000 }
+        assert_equal :skipped, check.status
+        assert_includes result[:info], 'J2K header inspection skipped'
+      end
+    end
+  end
+
+  def test_j2k_configuration_reaches_both_engines
+    config = DcpInspect::Configuration.new(j2k_headers: false)
+    refute DcpInspect::CLI::Options.from_configuration(config).j2k_headers
+    assert_includes config.cli_arguments, '--no-j2k-headers'
+  end
+
   def test_quvis_style_descriptor_corruption_is_a_composition_error
     with_inspection_fixture do
       picture_track
@@ -55,7 +78,7 @@ class MediaInspectionTest < Minitest::Test
       @metadata['iab.mxf'] = { 'EssenceType' => V::Atmos, 'Label Set Type' => 'SMPTE', 'EncryptedEssence' => 'No', 'AssetUUID' => fixture_uuid(6), 'EditRate' => '24/1', 'ContainerDuration' => '240', 'MaxObjectCount' => '118' }
       write_cpl(reels: [reference('MainPicture', 4) + reference('MainSound', 5) + reference('AuxData', 6)])
       write_package(assets: [[3, 'CPL.xml', 'text/xml;asdcpKind=CPL'], [4, 'picture.mxf', 'application/x-smpte-mxf;asdcpKind=Picture'], [5, 'sound.mxf', 'application/x-smpte-mxf;asdcpKind=Sound'], [6, 'iab.mxf', 'application/mxf']])
-      result = inspect_fixture
+      result = inspect_fixture('--nj')
       check = result[:inspection_run].compositions.values.first.checks.find { |entry| entry.kind == :iab }
       assert_equal :ok, check.status
       assert_equal({ min: 1, max: 1 }, check.details[:data][:objects])
