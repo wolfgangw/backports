@@ -95,6 +95,16 @@ module DcpInspect
           cod.getbyte(0) & 1 == 1 && cod.getbyte(0) & ~7 == 0 && cod.byteslice(10..).bytes == [0x77] + [0x88] * levels
         errors << 'QCD guard bits do not match cinema resolution' unless qcd.getbyte(0) >> 5 == (four_k ? 2 : 1)
         errors << "Cinema requires #{expected_parts} ordered tile parts" unless tiles.size == expected_parts && tiles.each_with_index.all? { |tile, index| tile[:tile].zero? && tile[:part] == index && [0, expected_parts].include?(tile[:parts]) }
+        # Rec. ITU-T T.800 (06/2019) | ISO/IEC 15444-1:2019, A.10.1, Table A.46:
+        # 250 Mbit/s per frame and 200 Mbit/s per colour component incl. tile-part
+        # headers and PLT (4K: its 2K portion, the first three tile-parts of Figure
+        # A.25), up to 60 (4K: 30) fps. Bytes follow equation (A-8), cf. Table A.47,
+        # DCI DCSS 4.3.3 and SMPTE RDD 52:2020 10.2.1. Stereoscopic essence carries
+        # both eyes at SampleRate.
+        rate = Timing.rate(descriptor['SampleRate'] || descriptor['EditRate'])
+        max_frame, max_component = [250_000_000, 200_000_000].map { |bits| (bits / (8 * rate)).floor } if rate && rate <= (four_k ? 30 : 60)
+        errors << "Cinema limits each frame to #{max_frame} bytes (250 Mbit/s at #{Timing.format_rate(rate)})" if max_frame && size > max_frame
+        errors << "Cinema limits each 2K component tile part to #{max_component} bytes (200 Mbit/s at #{Timing.format_rate(rate)})" if max_component && tiles.first(3).any? { |tile| tile[:length] > max_component }
         if four_k
           expected = [[0, 0, 1, levels, 3, 4], [levels, 0, 1, levels + 1, 3, 4]].map { |entry| entry.pack('CCnCCC') }.join
           errors << '4K requires the two cinema CPRL progressions in one POC' unless segments[0xff5f] == [expected]

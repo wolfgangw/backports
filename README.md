@@ -180,6 +180,10 @@ MXF descriptor checks and IAB/Atmos inspection still run. The Ruby API accepts
 `j2k_headers: false`. By default, JPEG2000 inspection walks every plaintext codestream's headers and tile-part
 boundaries, checking cinema profile fields, dimensions, component precision,
 coding parameters, progression, and tile-part lengths against the MXF metadata.
+Each codestream is checked against the 250 Mbit/s frame limit, and each tile part
+carrying a 2K colour component against the 200 Mbit/s limit, of ITU-T T.800
+Table A.46 (SMPTE RDD 52:2020 10.2.1) at the MXF sample rate, within the
+profile's maximum frame rate (60 fps, 4K: 30 fps); HFR beyond that is unchecked.
 The SIZ profile, dimensions, image origins, tile dimensions and tile origins
 are compared field by field with the MXF JPEG2000 descriptor for every inspected
 codestream. Findings identify the field, declared/observed values and affected

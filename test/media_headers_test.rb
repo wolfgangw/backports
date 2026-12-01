@@ -57,6 +57,22 @@ class MediaHeadersTest < Minitest::Test
     assert_includes bad[:errors], 'SIZ dimensions differ from MXF picture descriptor'
   end
 
+  def test_jpeg2000_frame_and_component_sizes_are_limited_at_the_sample_rate
+    errors = ->(bytes, meta) { J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size, meta)[:errors] }
+    frame = 'Cinema limits each frame to %d bytes (250 Mbit/s at %d fps)'
+    component = 'Cinema limits each 2K component tile part to %d bytes (200 Mbit/s at %d fps)'
+    ok, bad = [1_041_666, 1_041_667].map { |span| jpeg2000(payloads: ['x' * (span - 14), 'x', 'x']) }
+    assert_empty errors.call(ok, { 'SampleRate' => '24/1' })
+    assert_equal [format(component, 1_041_666, 24)], errors.call(bad, { 'SampleRate' => '24/1' })
+    assert_equal [format(frame, 651_041, 48), format(component, 520_833, 48)], errors.call(ok, { 'EditRate' => '24/1', 'SampleRate' => '48/1' })
+    assert_empty errors.call(bad, { 'SampleRate' => '96/1' })
+    assert_empty errors.call(bad, {})
+    empty = jpeg2000(payloads: ['', '', '']).bytesize
+    ok, bad = [1_302_083, 1_302_084].map { |total| jpeg2000(payloads: ['x' * ((total - empty) / 2), 'x' * ((total - empty + 1) / 2), '']) }
+    assert_empty errors.call(ok, { 'SampleRate' => '24/1' })
+    assert_equal [format(frame, 1_302_083, 24)], errors.call(bad, { 'SampleRate' => '24/1' })
+  end
+
   def test_every_siz_descriptor_field_is_compared_to_essence
     bytes = jpeg2000
     fields = { 'Rsize' => '3', 'Xsize' => '1998', 'Ysize' => '1080', 'XOsize' => '0', 'YOsize' => '0',
