@@ -70,13 +70,13 @@ module InspectionFixture
       "<Id>urn:uuid:#{fixture_uuid(1)}</Id><AssetList>#{mapped}</AssetList></AssetMap>")
   end
 
-  def inspect_fixture(*flags, audio: false, hashes: false)
+  def inspect_fixture(*flags, audio: false, hashes: false, stdout: StringIO.new)
     options = DcpInspect::CLI::Options.parse([*(!hashes ? ["--nh"] : []), *(!audio ? ["--na"] : []), "--no-schema", *flags])
     metadata = @metadata
     inspector = ->(path) { metadata[File.basename(path)] }
     with_tool_method(:asdcplib_version, -> { [2, 13, 2] }) do
       with_tool_method(:mxf_inspect, inspector) do
-        runtime = Runtime.new(options: options, stdout: StringIO.new)
+        runtime = Runtime.new(options: options, stdout: stdout)
         # Metadata fixtures deliberately use placeholder essence bytes. Media
         # mechanism/integration tests opt into the real bounded header scanner.
         runtime.define_singleton_method(:inspect_media_headers) { |_path, _meta| nil } unless @inspect_media
