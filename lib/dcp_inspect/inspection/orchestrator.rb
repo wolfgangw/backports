@@ -285,6 +285,19 @@ module DcpInspect
 
               end # path.nil?
 
+              # Check Chunklist:Chunk:Offset element. SMPTE ST 429-9:2014 section 7.3: "The Offset element shall be equal to 0 or absent".
+              # Interop (mpeg_ii_am_spec v3.4 section 4.3.3) uses Offset for assets segmented into chunks, hence a hint
+              asset.xpath( 'ChunkList/Chunk/Offset' ).each do |offset|
+                next if Timing.units( offset.text ) == 0
+                case am_ns
+                when MStr::Smpte_am
+                  errors << "AM SMPTE #{ am_id }: Asset #{ listed_id }: Offset is #{ offset.text.inspect }. Must be 0 or absent (SMPTE ST 429-9:2014 7.3)"
+                  am_errors = true
+                when MStr::Interop_am
+                  hints << "AM Interop #{ am_id }: Asset #{ listed_id }: Offset is #{ offset.text.inspect }. Asset is inspected as a single chunk"
+                end
+              end
+
               # PackingList?
               packing_list = asset.at_xpath( 'PackingList' )
               is_packing_list = false
