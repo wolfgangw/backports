@@ -94,9 +94,12 @@ module DcpInspect
         end
         levels = cod.getbyte(5)
         errors << 'COD must declare one quality layer' unless u16(cod, 2) == 1
+        # T.800 Table A.46 lists the 5-3 filter too, but its footnote 1 says DCPs
+        # conform to 9-7, and DCI DCSS 4.3.2 only requires decoders to implement 9/7.
+        errors << 'COD must declare the 9-7 irreversible wavelet transform' unless cod.getbyte(9).zero?
         errors << 'COD requires 32x32 codeblocks with zero coding-style flags' unless cod.byteslice(6, 3).bytes == [3, 3, 0]
         errors << 'COD declares invalid cinema coding parameters/precincts' unless
-          levels.between?(four_k ? 1 : 0, four_k ? 6 : 5) && [0, 1].include?(cod.getbyte(4)) && [0, 1].include?(cod.getbyte(9)) &&
+          levels.between?(four_k ? 1 : 0, four_k ? 6 : 5) && [0, 1].include?(cod.getbyte(4)) &&
           cod.getbyte(0) & 1 == 1 && cod.getbyte(0) & ~7 == 0 && cod.byteslice(10..).bytes == [0x77] + [0x88] * levels
         # SMPTE ST 429-2:2023 10.3.3 (10.2.2 in :2011 to :2020): 5 wavelet transform
         # levels for 2K and 6 for 4K picture essence. Interop keeps the range above.
