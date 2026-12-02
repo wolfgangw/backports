@@ -218,6 +218,11 @@ class MediaHeadersTest < Minitest::Test
     assert_empty check.call(jpeg2000(levels: 4), { 'Label Set Type' => 'MXF Interop' })
   end
 
+  def test_jpeg2000_5_3_reversible_transform_is_rejected
+    bytes = jpeg2000(transform: 1)
+    assert_equal ['COD must declare the 9-7 irreversible wavelet transform'], J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size)[:errors]
+  end
+
   def test_klv_damage_stops_at_declared_boundary_without_resynchronizing
     Dir.mktmpdir do |dir|
       path = File.join(dir, 'broken.mxf')
