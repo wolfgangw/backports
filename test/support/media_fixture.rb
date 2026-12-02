@@ -9,13 +9,16 @@ module MediaFixture
     klv(partition, ''.b) + packets.join
   end
 
-  def jpeg2000(width: 1998, height: 1080, block_style: 0, profile: 3)
-    siz = [profile].pack('n') + [width, height, 0, 0, width, height, 0, 0].pack('N8') + [3].pack('n') + [11, 1, 1].pack('C*') * 3
-    cod = [1, 4, 0, 1, 1, 5, 3, 3, block_style, 0, 0x77, *([0x88] * 5)].pack('C*')
+  def jpeg2000(width: 1998, height: 1080, block_style: 0, profile: 3, payloads: %w[x x x],
+               components: 3, progression: 4, include_poc: profile == 4)
+    siz = [profile].pack('n') + [width, height, 0, 0, width, height, 0, 0].pack('N8') + [components].pack('n') + [11, 1, 1].pack('C*') * components
+    cod = [1, progression, 0, 1, 1, 5, 3, 3, block_style, 0, 0x77, *([0x88] * 5)].pack('C*')
     segment = ->(marker, data) { [marker, data.bytesize + 2].pack('nn') + data }
-    tile = ->(i) { segment.call(0xff90, [0, 15, i, 3].pack('nNCC')) + [0xff93].pack('n') + 'x' }
-    [0xff4f].pack('n') + segment.call(0xff51, siz) + segment.call(0xff52, cod) + segment.call(0xff5c, [0x22].pack('C')) +
-      segment.call(0xff55, [0, 0x50].pack('CC') + [0, 15].pack('CN') * 3) + 3.times.map { |i| tile.call(i) }.join + [0xffd9].pack('n')
+    spans = payloads.map { |data| 14 + data.bytesize }
+    tile = ->(i) { segment.call(0xff90, [0, spans[i], i, spans.size].pack('nNCC')) + [0xff93].pack('n') + payloads[i] }
+    poc = include_poc ? segment.call(0xff5f, [[0, 0, 1, 5, 3, 4], [5, 0, 1, 6, 3, 4]].map { |v| v.pack('CCnCCC') }.join) : ''.b
+    [0xff4f].pack('n') + segment.call(0xff51, siz) + segment.call(0xff52, cod) + segment.call(0xff5c, [profile == 4 ? 0x42 : 0x22].pack('C')) + poc +
+      segment.call(0xff55, [0, 0x50].pack('CC') + spans.map { |span| [0, span].pack('CN') }.join) + spans.each_index.map { |i| tile.call(i) }.join + [0xffd9].pack('n')
   end
 
   class Bits

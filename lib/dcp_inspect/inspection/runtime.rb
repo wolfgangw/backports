@@ -144,7 +144,6 @@ NO_VALID_AUTOLOG_FILENAME = 27
 PictureBitrateMaxDCI = 250.0 # Mb/s
 PictureBitrateMaxDCISafetyMargin = 2.0 # percent
 PictureBitrateMaxDCISafe = ( PictureBitrateMaxDCI / 100 * ( 100 - PictureBitrateMaxDCISafetyMargin ) ).round( 2 )
-PictureBitrateMaxHFR = 400.0 # Mb/s
 
 # Required libs
 required_libs = [
@@ -332,9 +331,11 @@ module MxfTools
   end
 
   def mxf_inspect( filename )
+    stereo_args = []
     out, err, = Shell.asdcp_mxf_info( filename )
     if err =~ /EditRate and SampleRate do not match/ and err =~ /File may contain JPEG Interop stereoscopic images/
       # With 1.12.58 this is not required anymore. Keep it for backwards compat
+      stereo_args = ['-3']
       out, err, = Shell.asdcp_mxf_interop_stereoscopic_info( filename )
     end
 
@@ -367,7 +368,13 @@ module MxfTools
              nil
            end
     ]
-    return Hash[ out << et ]
+    metadata = Hash[out << et]
+    if [MStr::Pictures, MStr::Stereoscopic_pictures].include?(et.last)
+      # Some asdcplib versions cannot use -c with non-picture essence.
+      coding, = Open3.capture3('asdcp-info', *stereo_args, '-c', filename)
+      metadata['PictureEssenceCoding'] = coding[/^PictureEssenceCoding: (.+)$/, 1]
+    end
+    metadata
   end
 end # MxfTools
 include MxfTools
@@ -1878,27 +1885,20 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
                 end
                 composition_picture_resolutions << picture_dimensions_moniker
 
-                # FIXME wording: HFR is part of DCI/SMPTE
-                # bitrate
-                if picture_bitrate_max_mbs
-                  if picture_bitrate_max_mbs > PictureBitrateMaxDCI
-                    if picture_bitrate_max_mbs > PictureBitrateMaxHFR
-                      errors << "#{ cpl_reel }: #{ asset.node_name } bitrate maximum #{ meta[ 'Max BitRate' ] } exceeds DCI and HFR maxima (#{ PictureBitrateMaxDCI } and #{ PictureBitrateMaxHFR } Mb/s) ❌"
-                      cpl_errors = true
-                    # FIXME
-                    elsif picture_bitrate_max_mbs <= PictureBitrateMaxHFR
-                      errors << "#{ cpl_reel }: #{ asset.node_name } bitrate maximum #{ meta[ 'Max BitRate' ] } exceeds DCI maximum (#{ PictureBitrateMaxDCI } Mb/s) ❌"
-                      cpl_errors = true
-                      hints << "#{ cpl_reel }: #{ asset.node_name } bitrate maximum #{ meta[ 'Max BitRate' ] } exceeds DCI maximum (#{ PictureBitrateMaxDCI } Mb/s). Playback might fail on DCI systems. Playback might work on HFR systems"
-                    end
+                if [MStr::Pictures, MStr::Stereoscopic_pictures].include?(meta['EssenceType'])
+                  policy, reason = Jpeg2000Headers.size_policy(meta, Jpeg2000Headers.codestream_rate(meta))
+                  limit = Jpeg2000Headers.peak_limit(policy)
+                  prefix = "#{cpl_reel}: #{asset.node_name} bitrate maximum #{meta['Max BitRate']}"
+                  if limit && picture_bitrate_max_mbs && picture_bitrate_max_mbs > limit
+                    errors << "#{prefix} exceeds #{policy == :phfr ? 'ISDCF P-HFR' : 'cinema profile'} maximum (#{limit} Mb/s) ❌"
+                    cpl_errors = true
+                  elsif !limit && picture_bitrate_max_mbs && picture_bitrate_max_mbs > PictureBitrateMaxDCI
+                    hints << "#{prefix} exceeds the ordinary cinema budget; applicable limit unchecked: #{reason}"
+                  elsif policy == :cinema && picture_bitrate_max_mbs && picture_bitrate_max_mbs > PictureBitrateMaxDCISafe
+                    hints << "#{prefix} exceeds suggested safe maximum #{PictureBitrateMaxDCISafe} Mb/s"
                   end
-                  if picture_bitrate_max_mbs > PictureBitrateMaxDCISafe and picture_bitrate_max_mbs <= PictureBitrateMaxDCI
-                    hints << "#{ cpl_reel }: #{ asset.node_name } bitrate maximum #{ meta[ 'Max BitRate' ] } exceeds suggested safe maximum #{ PictureBitrateMaxDCISafe } Mb/s. Playback might fail on DCI systems"
-                  end
-                end
-                if picture_bitrate_avg_mbs
-                  if picture_bitrate_avg_mbs > PictureBitrateMaxDCISafe and picture_bitrate_avg_mbs <= PictureBitrateMaxDCI
-                    hints << "#{ cpl_reel }: #{ asset.node_name } bitrate average #{ meta[ 'Average BitRate' ] } exceeds suggested safe average #{ PictureBitrateMaxDCISafe } Mb/s. Playback might fail on DCI systems"
+                  if policy == :cinema && picture_bitrate_avg_mbs && picture_bitrate_avg_mbs > PictureBitrateMaxDCISafe
+                    hints << "#{cpl_reel}: #{asset.node_name} bitrate average #{meta['Average BitRate']} exceeds suggested safe average #{PictureBitrateMaxDCISafe} Mb/s"
                   end
                 end
                 if sane_IntrinsicDuration_EntryPoint_Duration == true

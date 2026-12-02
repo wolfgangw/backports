@@ -39,6 +39,26 @@ class PictureRatesTest < Minitest::Test
     end
   end
 
+  def test_peak_budget_uses_picture_coding_label_even_with_j2k_scanner_disabled
+    with_inspection_fixture do
+      picture = @metadata['picture.mxf']
+      picture.merge!('PictureEssenceCoding' => '060e2b34.04010109.04010202.03010103 (ST-429-4-2K)', 'Max BitRate' => '450.00 Mb/s')
+      assert inspect_fixture('--nj')[:errors].any? { |s| s.include?('cinema profile maximum (250 Mb/s)') }
+      set_rate('48/1', essence: V::Stereoscopic_pictures, stereo: true, smpte: true, sample: '96/1')
+      result = inspect_fixture('--nj')
+      assert_empty result[:errors]
+      assert result[:hints].any? { |s| s.include?('450.00 Mb/s') && s.include?('limit unchecked') }
+      picture['PictureEssenceCoding'] = '060e2b34.0401010d.0e160202.03010103 (P-HFR-2K)'
+      result = inspect_fixture('--nj')
+      assert_empty result[:errors]
+      refute result[:hints].any? { |s| s.include?('450.00 Mb/s') }
+      picture['Max BitRate'] = '500.01 Mb/s'
+      assert inspect_fixture('--nj')[:errors].any? { |s| s.include?('P-HFR maximum (500 Mb/s)') }
+      picture['PictureEssenceCoding'] = '060e2b34.0401010d.0e160202.03010104 (P-HFR-4K)'
+      assert inspect_fixture('--nj')[:hints].any? { |s| s.include?('limit unchecked') }
+    end
+  end
+
   def test_normalized_integer_and_stereo_rates
     with_inspection_fixture do
       set_rate('48000/2000')

@@ -180,6 +180,20 @@ MXF descriptor checks and IAB/Atmos inspection still run. The Ruby API accepts
 `j2k_headers: false`. By default, JPEG2000 inspection walks every plaintext codestream's headers and tile-part
 boundaries, checking cinema profile fields, dimensions, component precision,
 coding parameters, progression, and tile-part lengths against the MXF metadata.
+For ordinary cinema profiles the scanner checks the whole codestream against 250 Mbit/s and each 2K
+component tile part (including its header) against 200 Mbit/s, converted to
+whole bytes at the codestream rate. For 4K the component cap applies to the
+first three tile parts. These T.800 Table A.46 limits cover cinema profiles
+3 and 4 through 60 and 30 codestreams/s respectively. ISDCF P-HFR-DCP-005 instead specifies
+500 Mbit/s total and for Y, and 250 Mbit/s for combined Cx/Cz. The 2K P-HFR
+PictureEssenceCoding UL, stereo format and matching 48/50/60 per-eye edit
+and 96/100/120 sample rates select these limits. Y is bounded by the total;
+the combined chroma check needs identifiable transformed component tile parts.
+The prototype defines no operational 4K P-HFR format. Unknown labels,
+unsupported profiles and uncertain rates receive an unchecked finding. Repeated size findings include the largest
+observed byte count. The asdcplib peak bitrate check uses the same profile rules and also runs with
+`--nj`.
+
 The SIZ profile, dimensions, image origins, tile dimensions and tile origins
 are compared field by field with the MXF JPEG2000 descriptor for every inspected
 codestream. Findings identify the field, declared/observed values and affected
