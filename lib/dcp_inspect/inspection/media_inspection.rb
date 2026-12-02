@@ -55,11 +55,16 @@ module DcpInspect
             data = result[:data]
             data[:errors].each do |finding|
               at = finding[:first_frame] || finding[:first_codestream]
-              message = "#{prefix}: #{result[:kind]}: #{finding[:message]} (#{finding[:count]} occurrences#{at ? "; first frame/codestream #{at}" : ''})"
+              measurement = finding[:max_bytes] ? "; largest observed #{finding[:max_bytes]} bytes" : ''
+              message = "#{prefix}: #{result[:kind]}: #{finding[:message]}#{measurement} (#{finding[:count]} occurrences#{at ? "; first frame/codestream #{at}" : ''})"
               errors << message
             end
             partial = data[:unknown_elements]&.any? || data[:unchecked_overrides]&.any?
             hints << "#{prefix}: #{result[:kind]} contains elements/overrides outside this inspection's coverage" if partial
+            if data[:unchecked_size_limits]&.any?
+              hints << "#{prefix}: J2K cinema byte limits unchecked: #{data[:unchecked_size_limits].join('; ')}"
+              partial = true
+            end
             if data[:unchecked_descriptor_fields]&.any?
               hints << "#{prefix}: MXF JPEG2000 descriptor/essence comparison unchecked for fields not exposed by metadata inspection: #{data[:unchecked_descriptor_fields].join(', ')}"
               partial = true

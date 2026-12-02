@@ -57,6 +57,95 @@ class MediaHeadersTest < Minitest::Test
     assert_includes bad[:errors], 'SIZ dimensions differ from MXF picture descriptor'
   end
 
+  def test_frame_limit_at_24_fps_including_first_and_last_codestream
+    overhead = jpeg2000(payloads: ['', '', '']).bytesize
+    frames = [1_302_084, 1_302_083, 1_302_090].map do |size|
+      payload = size - overhead
+      jpeg2000(payloads: ['x' * (payload / 2), 'x' * (payload - payload / 2), ''])
+    end
+    with_track(Mxf::J2K, frames) do |path|
+      errors = J2k.inspect_track(path, 'SampleRate' => '24/1')[:errors]
+      assert_equal 1, errors.size
+      assert_includes errors.first[:message], '1302083 bytes'
+      assert_equal [2, 1, 3, 1_302_090], errors.first.values_at(:count, :first_codestream, :last_codestream, :max_bytes)
+    end
+  end
+
+  def test_stereo_component_cap_uses_both_eyes_and_reports_unchecked_rates
+    frames = [520_833, 520_834].map { |size| jpeg2000(payloads: ['', 'x' * (size - 14), '']) }
+    with_track(Mxf::J2K, frames) do |path|
+      stereo = { 'EssenceType' => 'Stereoscopic pictures', 'EditRate' => '24/1' }
+      [stereo, stereo.merge('SampleRate' => '48/1')].each do |descriptor|
+        errors = J2k.inspect_track(path, descriptor)[:errors]
+        assert_equal 1, errors.size
+        assert_includes errors.first[:message], 'component 1 exceeds 520833 bytes'
+        assert_equal [1, 2, 520_834], errors.first.values_at(:count, :first_codestream, :max_bytes)
+      end
+      [{}, { 'SampleRate' => '96/1' }, stereo.merge('SampleRate' => '24/1')].each do |descriptor|
+        result = J2k.inspect_track(path, descriptor)
+        assert_empty result[:errors]
+        refute_empty result[:unchecked_size_limits]
+      end
+    end
+  end
+
+  def test_phfr_budget_at_96_codestreams_per_second
+    descriptor = { 'PictureEssenceCoding' => '060e2b34.0401010d.0e160202.03010103 (P-HFR-2K)',
+      'EssenceType' => 'stereoscopic pictures', 'EditRate' => '48/1', 'SampleRate' => '96/1' }
+    # Tile-part headers count towards the combined chroma budget.
+    overhead = jpeg2000(payloads: ['', '', '']).bytesize
+    frames = [[651_041, 325_520], [651_042, 325_521]].map do |total, chroma|
+      payload = chroma - 28
+      jpeg2000(payloads: ['x' * (total - overhead - payload), 'x' * (payload / 2), 'x' * (payload - payload / 2)])
+    end
+    with_track(Mxf::J2K, frames) do |path|
+      result = J2k.inspect_track(path, descriptor)
+      assert_empty result[:unchecked_size_limits]
+      assert_equal [325_521, 651_042], result[:errors].map { |f| f[:max_bytes] }.sort
+      assert result[:errors].all? { |f| f[:count] == 1 && f[:first_codestream] == 2 }
+      assert result[:errors].any? { |f| f[:message].include?('combined chroma') }
+      result = J2k.inspect_track(path, descriptor.merge('SampleRate' => '48/1'))
+      assert_empty result[:errors]
+      refute_empty result[:unchecked_size_limits]
+    end
+  end
+
+  def test_phfr_ambiguous_component_layout_preserves_header_and_total_size_findings
+    descriptor = { 'PictureEssenceCoding' => '060e2b34.0401010d.0e160202.03010103',
+      'EssenceType' => 'stereoscopic pictures', 'EditRate' => '48/1', 'SampleRate' => '96/1' }
+    cases = {
+      { components: 4 } => 'Cinema JPEG2000 requires three unsigned 12-bit, unsubsampled components',
+      { progression: 0 } => '2K requires CPRL progression and no POC',
+      { include_poc: true } => '2K requires CPRL progression and no POC'
+    }
+    cases.each do |options, header_error|
+      frame = jpeg2000(**options, payloads: ['', 'x' * 651_042, ''])
+      with_track(Mxf::J2K, [frame]) do |path|
+        result = J2k.inspect_track(path, descriptor)
+        assert_equal ['P-HFR combined chroma allocation unavailable'], result[:unchecked_size_limits]
+        assert_includes result[:errors].map { |finding| finding[:message] }, header_error
+        size_findings = result[:errors].select { |finding| finding[:max_bytes] }
+        assert_equal 1, size_findings.size
+        assert_includes size_findings.first[:message], 'Codestream exceeds 651041 bytes'
+        assert_equal frame.bytesize, size_findings.first[:max_bytes]
+      end
+    end
+  end
+
+  def test_4k_component_cap_applies_only_to_the_first_three_tile_parts
+    payloads = Array.new(6, '')
+    frames = [2, 5].map do |index|
+      jpeg2000(width: 3996, height: 2160, profile: 4,
+        payloads: payloads.dup.tap { |p| p[index] = 'x' * (1_041_667 - 14) })
+    end
+    with_track(Mxf::J2K, frames) do |path|
+      errors = J2k.inspect_track(path, 'SampleRate' => '24/1')[:errors]
+      assert_equal 1, errors.size
+      assert_includes errors.first[:message], 'component 2 exceeds 1041666 bytes'
+      assert_equal [1, 1, 1_041_667], errors.first.values_at(:count, :first_codestream, :max_bytes)
+    end
+  end
+
   def test_every_siz_descriptor_field_is_compared_to_essence
     bytes = jpeg2000
     fields = { 'Rsize' => '3', 'Xsize' => '1998', 'Ysize' => '1080', 'XOsize' => '0', 'YOsize' => '0',
