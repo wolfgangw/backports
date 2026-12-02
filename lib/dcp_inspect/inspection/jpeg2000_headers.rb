@@ -93,6 +93,12 @@ module DcpInspect
           errors << 'SIZ dimensions differ from MXF picture descriptor' unless width == Timing.units(descriptor['StoredWidth']) && height == Timing.units(descriptor['StoredHeight'])
         end
         levels = cod.getbyte(5)
+        # T.800 Table A.46 and DCI DCSS 4.3.3: every component of every image of a
+        # distribution has the same number of wavelet transform levels. The
+        # descriptor values are compared across the reels of a composition.
+        if descriptor.key?('DecompositionLevels') && Timing.units(descriptor['DecompositionLevels']) != levels
+          errors << "MXF JPEG2000 descriptor DecompositionLevels=#{descriptor['DecompositionLevels'].inspect} differs from essence COD levels=#{levels}"
+        end
         errors << 'COD must declare one quality layer' unless u16(cod, 2) == 1
         errors << 'COD requires 32x32 codeblocks with zero coding-style flags' unless cod.byteslice(6, 3).bytes == [3, 3, 0]
         errors << 'COD declares invalid cinema coding parameters/precincts' unless

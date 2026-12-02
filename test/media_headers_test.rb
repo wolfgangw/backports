@@ -167,6 +167,16 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
+  def test_cod_decomposition_levels_are_compared_to_descriptor
+    bytes = jpeg2000
+    assert_empty J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size, { 'DecompositionLevels' => '5' })[:errors]
+    with_track(Mxf::J2K, [bytes, bytes]) do |path|
+      errors = J2k.inspect_track(path, 'DecompositionLevels' => '6')[:errors]
+      assert_equal ['MXF JPEG2000 descriptor DecompositionLevels="6" differs from essence COD levels=5'], errors.map { |finding| finding[:message] }
+      assert_equal [2, 1, 2], errors.first.values_at(:count, :first_codestream, :last_codestream)
+    end
+  end
+
   def test_jpeg2000_reports_style_and_profile_with_frame_evidence
     with_track(Mxf::J2K, [jpeg2000, jpeg2000(block_style: 1, profile: 2)]) do |path|
       result = J2k.inspect_track(path, { 'ContainerDuration' => '2' })
