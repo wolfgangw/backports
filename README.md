@@ -202,8 +202,8 @@ PictureEssenceCoding UL, stereo format and matching 48/50/60 per-eye edit
 and 96/100/120 sample rates select these limits. Y is bounded by the total;
 the combined chroma check needs identifiable transformed component tile parts.
 The prototype defines no operational 4K P-HFR format. Unknown labels,
-unsupported profiles and uncertain rates receive an unchecked finding. Repeated size findings include the largest
-observed byte count. The asdcplib peak bitrate check uses the same profile rules and also runs with
+unsupported profiles and uncertain rates receive an unchecked finding. Size findings include the largest
+observed byte count and how far it exceeds the limit. The asdcplib peak bitrate check uses the same profile rules and also runs with
 `--nj`.
 
 The SIZ profile, dimensions, image origins, tile dimensions and tile origins
@@ -222,7 +222,8 @@ application-profile conformance are not validated; unknown elements are reported
 as partial coverage. Encrypted essence is explicitly unchecked.
 
 Repeated JPEG2000 and IAB findings are reported once per referenced track file,
-with the number of occurrences and the first and last affected codestream/frame.
+with the number of occurrences (`Nx`) and the first and last affected MXF
+codestream/frame, counted from 1 within the track file.
 Where the composition timeline is known, both carry their composition position,
 counted across reels from each asset's EntryPoint in the format used for
 markers; positions outside EntryPoint/Duration are flagged as such. Structured
