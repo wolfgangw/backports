@@ -98,6 +98,11 @@ module DcpInspect
         errors << 'COD declares invalid cinema coding parameters/precincts' unless
           levels.between?(four_k ? 1 : 0, four_k ? 6 : 5) && [0, 1].include?(cod.getbyte(4)) && [0, 1].include?(cod.getbyte(9)) &&
           cod.getbyte(0) & 1 == 1 && cod.getbyte(0) & ~7 == 0 && cod.byteslice(10..).bytes == [0x77] + [0x88] * levels
+        # SMPTE ST 429-2:2023 10.3.3 (10.2.2 in :2011 to :2020): 5 wavelet transform
+        # levels for 2K and 6 for 4K picture essence. Interop keeps the range above.
+        if descriptor['Label Set Type'] == 'SMPTE' && levels != (four_k ? 6 : 5)
+          errors << "SMPTE requires #{four_k ? '6 decomposition levels for 4K' : '5 decomposition levels for 2K'}; found #{levels}"
+        end
         errors << 'QCD guard bits do not match cinema resolution' unless qcd.getbyte(0) >> 5 == (four_k ? 2 : 1)
         ordered_parts = tiles.size == expected_parts && tiles.each_with_index.all? { |tile, index| tile[:tile].zero? && tile[:part] == index && [0, expected_parts].include?(tile[:parts]) }
         errors << "Cinema requires #{expected_parts} ordered tile parts" unless ordered_parts

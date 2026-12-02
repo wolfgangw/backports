@@ -176,6 +176,17 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
+  def test_smpte_requires_5_levels_for_2k_and_6_for_4k
+    smpte = { 'Label Set Type' => 'SMPTE' }
+    check = ->(bytes, descriptor) { J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size, descriptor)[:errors] }
+    four_k = { width: 4096, height: 2160, profile: 4, payloads: Array.new(6, 'x') }
+    assert_empty check.call(jpeg2000, smpte)
+    assert_empty check.call(jpeg2000(levels: 6, **four_k), smpte)
+    assert_equal ['SMPTE requires 5 decomposition levels for 2K; found 4'], check.call(jpeg2000(levels: 4), smpte)
+    assert_equal ['SMPTE requires 6 decomposition levels for 4K; found 5'], check.call(jpeg2000(**four_k), smpte)
+    assert_empty check.call(jpeg2000(levels: 4), { 'Label Set Type' => 'MXF Interop' })
+  end
+
   def test_klv_damage_stops_at_declared_boundary_without_resynchronizing
     Dir.mktmpdir do |dir|
       path = File.join(dir, 'broken.mxf')
