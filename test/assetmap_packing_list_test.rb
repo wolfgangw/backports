@@ -44,6 +44,22 @@ class AssetmapPackingListTest < Minitest::Test
     end
   end
 
+  def test_chunk_volume_index_other_than_one
+    with_inspection_fixture do
+      smpte_assetmap('true', nil)
+      path = File.join(@directory, 'ASSETMAP.xml')
+      File.write(path, File.read(path).sub('</Path>', '</Path><VolumeIndex>2</VolumeIndex>'))
+      assert inspect_fixture[:errors].any? { |error| error.include?('VolumeIndex is "2"') }
+    end
+    with_inspection_fixture do
+      path = File.join(@directory, 'ASSETMAP')
+      File.write(path, File.read(path).sub('</Path>', '</Path><VolumeIndex>2</VolumeIndex>'))
+      result = inspect_fixture
+      assert_empty result[:errors]
+      assert result[:hints].any? { |hint| hint.include?('VolumeIndex is "2"') }
+    end
+  end
+
   def test_interop_empty_marker_still_identifies_packing_list
     with_inspection_fixture do
       result = inspect_fixture

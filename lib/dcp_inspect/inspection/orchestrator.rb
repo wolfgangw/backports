@@ -183,6 +183,19 @@ module DcpInspect
                 am_errors = true
               end
 
+              # Check ChunkList:Chunk:VolumeIndex. SMPTE ST 429-9:2014 section 7.2 requires 1 or absent.
+              # Interop (mpeg_ii_am_spec v3.4 section 4.3.2) allows other volumes, hence a hint
+              asset.xpath( 'ChunkList/Chunk/VolumeIndex' ).each do |volume_index|
+                next if Timing.units( volume_index.text ) == 1
+                case am_ns
+                when MStr::Smpte_am
+                  errors << "AM SMPTE #{ am_id }: Asset #{ listed_id }: VolumeIndex is #{ volume_index.text.inspect }. Must be 1 or absent (SMPTE ST 429-9:2014 7.2)"
+                  am_errors = true
+                when MStr::Interop_am
+                  hints << "AM Interop #{ am_id }: Asset #{ listed_id }: VolumeIndex is #{ volume_index.text.inspect }. Chunks on other volumes are not inspected"
+                end
+              end
+
               # Path element present? See e.g. mc t28 ASSETMAP.xml
               if path.nil?
                 errors << "AM #{ am_id }: No path for asset: #{ listed_id }"
