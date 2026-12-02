@@ -56,7 +56,7 @@ module DcpInspect
             tile_end = offset + span
             tiles << { tile: tile, length: span, part: part, parts: parts }
           else
-            errors << "Cinema tile-part header contains marker 0x#{marker.to_s(16)}" if tile_end && marker != 0xff64
+            errors << "Cinema tile-part header contains marker 0x#{marker.to_s(16)}" if tile_end && ![0xff58, 0xff64].include?(marker)
             segments[marker] << bytes
           end
         end
@@ -111,6 +111,9 @@ module DcpInspect
         else
           errors << '2K requires CPRL progression and no POC' unless cod.getbyte(1) == 4 && segments[0xff5f].empty?
         end
+        # T.800 Table A.46: RGN and packed headers (PPM, PPT) are disallowed. PLT is
+        # optional, so it is accepted in tile-part headers alongside COM above.
+        errors << 'Cinema JPEG2000 disallows RGN and packed headers (PPM/PPT)' if [0xff5e, 0xff60, 0xff61].any? { |m| segments[m].any? }
         # COC/QCC and ROI alter common-header interpretation. Do not silently
         # report a clean subset when this inspector cannot validate overrides.
         overrides = [0xff53, 0xff5d, 0xff5e].select { |m| segments[m].any? }

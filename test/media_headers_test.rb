@@ -73,6 +73,15 @@ class MediaHeadersTest < Minitest::Test
     assert_equal [format(frame, 1_302_083, 24)], errors.call(bad, { 'SampleRate' => '24/1' })
   end
 
+  def test_jpeg2000_plt_is_optional_and_rgn_and_packed_headers_are_disallowed
+    plt = jpeg2000(tile_header: [0xff58, 4, 0, 1].pack('nnCC'))
+    assert_empty J2k.inspect_frame(StringIO.new(plt), 0, plt.size)[:errors]
+    [[0xff5e, 5, 0, 0, 0].pack('nnC3'), [0xff60, 3, 0].pack('nnC')].each do |segment|
+      bad = jpeg2000.insert(2, segment)
+      assert_equal ['Cinema JPEG2000 disallows RGN and packed headers (PPM/PPT)'], J2k.inspect_frame(StringIO.new(bad), 0, bad.size)[:errors]
+    end
+  end
+
   def test_every_siz_descriptor_field_is_compared_to_essence
     bytes = jpeg2000
     fields = { 'Rsize' => '3', 'Xsize' => '1998', 'Ysize' => '1080', 'XOsize' => '0', 'YOsize' => '0',
