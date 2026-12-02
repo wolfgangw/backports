@@ -1696,7 +1696,12 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
 
               composition_immersive_ids << asset_id if meta['EssenceType'] == MStr::Atmos
               media_result = inspect_media_headers(asset_file, meta)
-              media_failed = record_media_headers(media_result, "#{cpl_reel}: #{asset.node_name} #{asset_id}", errors, hints, report, inspection_run, cpl_model)
+              # Reel start on the composition timeline. Only known while every asset
+              # so far has a sane EditRate/EntryPoint/Duration (timing_complete).
+              # Stereoscopic essence: two codestreams per edit unit (SMPTE ST 429-10).
+              media_timeline = timing_complete ? { start: total_seconds, entry: entry_point, duration: duration, rate: edit_rate,
+                per_unit: meta['EssenceType'] == MStr::Stereoscopic_pictures ? 2 : 1 } : nil
+              media_failed = record_media_headers(media_result, "#{cpl_reel}: #{asset.node_name} #{asset_id}", errors, hints, report, inspection_run, cpl_model, media_timeline)
               cpl_errors ||= media_failed
 
               # Check asset Id for RFC-4122 compliance. All assets except DCSubtitle require this
