@@ -127,6 +127,8 @@ module DcpInspect
           expected = [[0, 0, 1, levels, 3, 4], [levels, 0, 1, levels + 1, 3, 4]].map { |entry| entry.pack('CCnCCC') }.join
           cinema_progression = segments[0xff5f] == [expected]
           errors << '4K requires the two cinema CPRL progressions in one POC' unless cinema_progression
+          # T.800 Table A.46 lists progression order CPRL for Rsiz 4 as well as the POC.
+          errors << '4K requires CPRL progression in COD' unless cod.getbyte(1) == 4
         else
           cinema_progression = cod.getbyte(1) == 4 && segments[0xff5f].empty?
           errors << '2K requires CPRL progression and no POC' unless cinema_progression
