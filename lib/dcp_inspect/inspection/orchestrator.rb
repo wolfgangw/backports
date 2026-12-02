@@ -153,6 +153,19 @@ module DcpInspect
               am_errors = true
             end
 
+            # Check VolumeCount. SMPTE ST 429-9:2014 section 5.4 requires VolumeCount to be 1.
+            # Interop (mpeg_ii_am_spec v3.4 section 4.1.3) allows multiple volumes, hence a hint
+            volume_count = xml.at_xpath( '/AssetMap/VolumeCount' )
+            if volume_count and Timing.units( volume_count.text ) != 1
+              case am_ns
+              when MStr::Smpte_am
+                errors << "AM SMPTE #{ am_id }: VolumeCount is #{ volume_count.text.inspect }. Must be 1 (SMPTE ST 429-9:2014 5.4)"
+                am_errors = true
+              when MStr::Interop_am
+                hints << "AM Interop #{ am_id }: VolumeCount is #{ volume_count.text.inspect }. Assets on other volumes are not inspected"
+              end
+            end
+
             #
             # Good to go minus possible namespace issue
             #

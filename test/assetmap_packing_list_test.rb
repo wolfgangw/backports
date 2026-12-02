@@ -51,4 +51,25 @@ class AssetmapPackingListTest < Minitest::Test
       assert_equal [fixture_uuid(2)], result[:inspection_run].packing_lists.keys
     end
   end
+
+  def test_smpte_volume_count_must_be_one
+    with_inspection_fixture do
+      smpte_assetmap('true', nil)
+      path = File.join(@directory, 'ASSETMAP.xml')
+      File.write(path, File.read(path).sub('<AssetList>', '<VolumeCount>2</VolumeCount><AssetList>'))
+      assert inspect_fixture[:errors].any? { |error| error.include?('VolumeCount is "2"') }
+      File.write(path, File.read(path).sub('<VolumeCount>2<', '<VolumeCount>1<'))
+      assert_empty inspect_fixture[:errors]
+    end
+  end
+
+  def test_interop_volume_count_other_than_one_is_a_hint
+    with_inspection_fixture do
+      path = File.join(@directory, 'ASSETMAP')
+      File.write(path, File.read(path).sub('<AssetList>', '<VolumeCount>2</VolumeCount><AssetList>'))
+      result = inspect_fixture
+      assert_empty result[:errors]
+      assert result[:hints].any? { |hint| hint.include?('VolumeCount is "2"') }
+    end
+  end
 end
