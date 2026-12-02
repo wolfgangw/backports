@@ -8,7 +8,7 @@ class LogWriterTest < Minitest::Test
 
   def test_long_unicode_name_recovers_in_same_directory_without_clobbering
     Dir.mktmpdir do |dir|
-      path = File.join(dir, 'é' * 200 + '.txt')
+      path = File.join(dir, 'é' * 300 + '.txt')
       fallback = Writer.compact_path(path)
       File.write(fallback, 'existing')
       result = Writer.write(path, 'new', overwrite: true)
