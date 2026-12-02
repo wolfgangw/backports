@@ -209,6 +209,13 @@ simultaneously active/rendered object counts. Audio payload coding and full
 application-profile conformance are not validated; unknown elements are reported
 as partial coverage. Encrypted essence is explicitly unchecked.
 
+Repeated JPEG2000 and IAB findings are reported once per referenced track file,
+with the number of occurrences and the first and last affected codestream/frame.
+Where the composition timeline is known, both carry their composition position,
+counted across reels from each asset's EntryPoint in the format used for
+markers; positions outside EntryPoint/Duration are flagged as such. Structured
+exports keep track-file positions only.
+
 Both checks run with `--nh --na`, and their findings and summaries appear in
 composition `jpeg2000` and `iab` check details in structured exports. They do not
 perform active-picture detection.
