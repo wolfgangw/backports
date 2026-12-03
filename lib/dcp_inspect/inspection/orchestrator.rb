@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+require_relative 'asset_map_chunks'
 
 module DcpInspect
   module Inspection
@@ -113,6 +114,7 @@ module DcpInspect
         # Process all Assetmaps
         @logger.debug "Found #{ amount( 'Assetmap', am_files ) }"
         dict = Array.new # list of dictionaries/hashes
+        unresolved_maps = []
         pkls = Array.new
         pkls_missing = Array.new
         ams = Array.new
@@ -124,14 +126,11 @@ module DcpInspect
           am_base = File.dirname am_file
           # FIXME doing XML again after candidate checking did that already
           xml = xml?( package am_file )
-          if xml.root.namespace
-            am_ns = xml.root.namespace.href
-          end
-
-          # FIXME
-          xml.remove_namespaces!
-          # FIXME and get_asset_uuid() is doing XML yet again
-          am_id = get_asset_uuid( package am_file )
+          am_ns = xml.root.namespace&.href
+          ns = { 'am' => am_ns.to_s }
+          am_id = xml.root.at_xpath('am:Id', ns)&.text.to_s.strip.split(':', -1).last
+          am_id = nil if am_id.to_s.empty?
+          unresolved_maps << {}
 
           if am_id
             ams << am_id
@@ -157,8 +156,8 @@ module DcpInspect
             # Good to go minus possible namespace issue
             #
             # collect all asset nodes
-            assets = xml.xpath( '//Asset' )
-            MetadataChecks.duplicate_ids(assets.xpath('Id')).each do |id|
+            assets = xml.root.xpath('am:AssetList/am:Asset', ns)
+            MetadataChecks.duplicate_ids(assets.xpath('am:Id', ns)).each do |id|
               errors << "AM #{am_id}: Duplicate Asset Id #{id} ❌"
               am_errors = true
             end
@@ -169,12 +168,13 @@ module DcpInspect
 
             # Store asset info in a dictionary (uuid => path, relative to package root)
             # look for PackingList(s)
+            error_count = errors.size
+            mapping = AssetMapChunks.new(xml.root, package(am_base), am_ns, am_ns == MStr::Smpte_am, "AM #{am_id}", errors, hints)
+            unresolved_maps[index] = mapping.unresolved
             assets.each do |asset|
 
-              listed_id = asset.xpath( 'Id' ).text.split( ':' ).last
-              # FIXME ChunkList.size == 1 is an assumption and wrong at that. Could be > 1
-              # using AM listed path for listing message, not package path, because this is what we're looking at right now:
-              path = asset.xpath( 'ChunkList/Chunk/Path' ).text.split( /file:\/+/ ).last
+              listed_id = asset.at_xpath('am:Id', ns)&.text.to_s.split(':').last.to_s
+              path = mapping.resolve(asset, listed_id)
 
               # Check for UUID specs. Defer RFC-4122 compliance check to a later stage where we know asset kind
               # DCSubtitle does not require RFC-4122 UUID
@@ -184,11 +184,10 @@ module DcpInspect
               end
 
               # Path element present? See e.g. mc t28 ASSETMAP.xml
-              if path.nil?
-                errors << "AM #{ am_id }: No path for asset: #{ listed_id }"
-                am_errors = true
+              unless path
+                model = inspection_run.asset(listed_id, :assetmap_id => am_id, :present => false)
+                inspection_run.add_check(model, :mapping, :error, "AssetMap mapping unresolved; whole-asset checks skipped")
               else
-
                 # Assetmap dictionary
                 dict[ index ][ listed_id ] = Pathname( File.join( am_base, path ) ).cleanpath.to_s
                 asset_file = package dict[ index ][ listed_id ]
@@ -223,70 +222,10 @@ module DcpInspect
                   am_errors = true
                 end
 
-                # Check for Chunklist:Chunk:Length element and compare to actual asset size.
-                # In the case of a mismatch this results in a hint as Length is optional
-                # and no crucial processing can depend on it. Field behaviour undefined ttbomk.
-                if File.exist?( asset_file )
-                  length_el = asset.xpath( 'ChunkList/Chunk/Length' )
-                  if ! length_el.empty?
-                    begin
-                      listed_asset_length = asset.xpath( 'ChunkList/Chunk/Length' ).text.to_i
-                      asset_size = File.size asset_file
-                      unless listed_asset_length == asset_size
-                      errors << "AM #{ am_id }: Mismatch in optional Length element ❌: Asset: #{ listed_id }: Listed length: #{ listed_asset_length } (#{ listed_asset_length.to_k }) #{ asset_file.inspect } on medium: #{ asset_size } (#{ asset_size.to_k })"
-                        am_errors = true
-                      end
-                    rescue Exception => e
-                      errors << "AM #{ am_id }: Asset #{ listed_id }: File #{ asset_file.inspect }: Length check fail ❌: #{ e.message }"
-                      am_errors = true
-                    end
-                  end
-                end
-
-                # Check asset filename for whitespace (keep this as distinct check)
-                if path.scan( /\s+/ ).size != 0
-                  case am_ns
-                  when MStr::Smpte_am
-                    errors << "AM SMPTE #{ am_id }: Asset #{ listed_id }: Filename #{ path.inspect } contains whitespace"
-                    am_errors = true
-                  when MStr::Interop_am
-                    hints << "AM Interop #{ am_id }: Asset #{ listed_id }: Filename #{ path.inspect } contains whitespace. Avoid whitespace in filenames"
-                  end
-                end
-                # Check asset filename for codepoints outside of [0-9A-Za-z_-.]
-                char_outsiders = /[^-._\/0-9A-Za-z]/ # path separator is valid. TODO number of segments etc.
-                match_char_outsiders = path.split('').map { |m| m =~ char_outsiders }
-                if match_char_outsiders.include? 0
-                  path_hinted = ''
-                  path.split('').each_with_index do |m, i|
-                    if match_char_outsiders[i].nil?
-                      path_hinted += m
-                    else
-                      path_hinted += m.invert
-                    end
-                  end
-                  case am_ns
-                  when MStr::Smpte_am
-                    errors << "AM SMPTE #{ am_id }: Asset #{ listed_id }: Filename \"#{ path_hinted }\" contains characters outside of (-._0-9A-Za-z)"
-                    am_errors = true
-                  when MStr::Interop_am
-                    hints << "AM Interop #{ am_id }: Asset #{ listed_id }: Filename \"#{ path_hinted }\" contains characters outside of (-._0-9A-Za-z). Avoid these characters in filenames"
-                  end
-                end
-                # Check asset filename for length
-                if am_ns == MStr::Smpte_am and path.codepoints.size > 100
-                  errors << "AM SMPTE #{ am_id }: Asset #{ listed_id }: Filename #{ path.inspect } longer than 100 characters (#{ path.codepoints.size })"
-                  am_errors = true
-                end
-                if am_ns == MStr::Interop_am and path.codepoints.size > 255
-                  errors << "AM Interop #{ am_id }: Asset #{ listed_id }: Filename #{ path.inspect } longer than 255 characters (#{ path.codepoints.size })"
-                  am_errors = true
-                end
-
-              end # path.nil?
+              end
 
               # PackingList?
-              packing_list = asset.at_xpath( 'PackingList' )
+              packing_list = asset.at_xpath('am:PackingList', ns)
               is_packing_list = false
               if packing_list
                 case am_ns
@@ -317,7 +256,7 @@ module DcpInspect
                   )
                   pkls[ index ] << listed_id
                 else
-                  errors << "AM #{ am_id }: Found alleged PackingList asset #{ listed_id } but Path element is empty. Not adding to dictionary ❌"
+                  errors << "AM #{ am_id }: Found alleged PackingList asset #{ listed_id } has an unresolved chunk mapping. Skipping PKL inspection ❌"
                   am_errors = true
                 end
               end
@@ -339,7 +278,8 @@ module DcpInspect
             # FIXME and may cause trouble when agnostic Dolbys pick them up
             am_base_absolute = File.expand_path( am_base, @package_dir )
 
-            dcp_files = dict[ index ].values
+            am_errors ||= errors.size > error_count
+            dcp_files = mapping.declared_paths.map { |p| File.join(am_base, p) }
             dcp_files << am_file
             # In the words of the immortal Noel Gallagher:
             # "Exactly noone gives a hoot about VOLINDEX."
@@ -412,6 +352,7 @@ module DcpInspect
         if options.as_asset_store
           dict_tmp = Array.new << Hash.new
           dict.map { |d| dict_tmp.first.merge!( d ) { |k, v1, v2| v1 || v2 } }
+          unresolved_maps = [unresolved_maps.reduce({}, :merge)]
           dict = dict_tmp
           pkls = Array.new << pkls.flatten
         end
@@ -722,6 +663,12 @@ module DcpInspect
                     package_size_actual += 0
                   end
 
+                elsif asset_model && unresolved_maps[index].key?(id)
+                  message = "PKL #{pkl_id}: Asset #{id} has an unresolved AssetMap mapping; size, hash and content unchecked"
+                  hints << message
+                  asset_model.hash_status = 'unchecked (unresolved mapping)'
+                  inspection_run.add_check(asset_model, :hash, :skipped, message)
+                  package_size_listed += asset.xpath('Size').text.to_i
                 else
                   # For some reason the listed id in PackingList is not in assetmap dictionary
                   # Possibly been tampered with
@@ -795,6 +742,7 @@ module DcpInspect
                       :pkl_hashes => pkl_hashes,
                       :pkl_asset_ids => pkl_asset_ids.dup,
                       :resource_dict => dict[index],
+                      :unresolved_assets => unresolved_maps[index],
                       :dict => pkl_dict
                     }
                   end
@@ -875,6 +823,7 @@ module DcpInspect
                   :pkl_asset_ids => context[:pkl_asset_ids],
                   :pkl_id => context[:pkl_id],
                   :resource_dict => context[:resource_dict],
+                  :unresolved_assets => context[:unresolved_assets],
                   :dict_label => options.as_asset_store ? 'asset-store dictionary' : "PKL #{ context[ :pkl_id ] } asset dictionary"
                 }
                 if cpl_context_counts[ cpl_id ] > 1

@@ -85,7 +85,7 @@ class ApplicationTest < Minitest::Test
 
   def test_overlong_explicit_and_generated_names_preserve_partial_logs
     with_cli_environment do |directory, environment|
-      logfile = File.join(directory, 'é' * 180 + '.txt')
+      logfile = File.join(directory, 'a' * 300 + '.txt')
       environment['DCP_INSPECT_DIR'] = File.join(directory, 'autolog')
       nested = File.join(directory, *Array.new(3) { 'directory-' + 'x' * 85 })
       FileUtils.mkdir_p(nested)

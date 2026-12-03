@@ -32,6 +32,32 @@ class AssetmapPackingListTest < Minitest::Test
     end
   end
 
+  def add_chunk_offset(file, value)
+    path = File.join(@directory, file)
+    File.write(path, File.read(path).sub('</Path>', "</Path><Offset>#{value}</Offset>"))
+  end
+
+  def test_smpte_chunk_offset_must_be_zero
+    with_inspection_fixture do
+      smpte_assetmap('true', nil)
+      add_chunk_offset('ASSETMAP.xml', 0)
+      assert_empty inspect_fixture[:errors]
+    end
+    with_inspection_fixture do
+      smpte_assetmap('true', nil)
+      add_chunk_offset('ASSETMAP.xml', 1)
+      assert inspect_fixture[:errors].any? { |error| error.include?('Offset is "1"') }
+    end
+  end
+
+  def test_interop_nonzero_chunk_offset_cannot_map_the_whole_asset
+    with_inspection_fixture do
+      add_chunk_offset('ASSETMAP', 1)
+      result = inspect_fixture
+      assert result[:errors].any? { |error| error.include?('Offset is "1"') }
+    end
+  end
+
   def test_invalid_boolean_is_reported_without_registering_asset_as_pkl
     ['', 'FALSE', 'yes'].each do |value|
       with_inspection_fixture do

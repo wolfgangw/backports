@@ -93,6 +93,12 @@ module DcpInspect
           errors << 'SIZ dimensions differ from MXF picture descriptor' unless width == Timing.units(descriptor['StoredWidth']) && height == Timing.units(descriptor['StoredHeight'])
         end
         levels = cod.getbyte(5)
+        # T.800 Table A.46 and DCI DCSS 4.3.3: every component of every image of a
+        # distribution has the same number of wavelet transform levels. The
+        # descriptor values are compared across the reels of a composition.
+        if descriptor.key?('DecompositionLevels') && Timing.units(descriptor['DecompositionLevels']) != levels
+          errors << "MXF JPEG2000 descriptor DecompositionLevels=#{descriptor['DecompositionLevels'].inspect} differs from essence COD levels=#{levels}"
+        end
         errors << 'COD must declare one quality layer' unless u16(cod, 2) == 1
         errors << 'COD requires 32x32 codeblocks with zero coding-style flags' unless cod.byteslice(6, 3).bytes == [3, 3, 0]
         errors << 'COD declares invalid cinema coding parameters/precincts' unless
@@ -207,7 +213,7 @@ module DcpInspect
       end
 
       def inspect_track(path, descriptor = {})
-        result = { codestreams: 0, checked: 0, errors: [], unchecked_size_limits: [], unchecked_overrides: [], first_header: nil,
+        result = { codestreams: 0, checked: 0, observed_decomposition_levels: [], errors: [], unchecked_size_limits: [], unchecked_overrides: [], first_header: nil,
           descriptor_fields_checked: SIZ_FIELDS.select { |field| descriptor.key?(field) },
           unchecked_descriptor_fields: SIZ_FIELDS.reject { |field| descriptor.key?(field) },
           scope: 'Plaintext JPEG2000 headers and tile-part boundaries; compressed packets/pixels unchecked' }
@@ -228,6 +234,12 @@ module DcpInspect
             header = inspect_frame(io, offset, length, descriptor)
             result[:checked] += 1
             result[:first_header] ||= header.reject { |k, _| k == :errors }
+            levels = header[:decomposition_levels]
+            observed = result[:observed_decomposition_levels]
+            observed << levels unless observed.include?(levels)
+            if levels != observed.first
+              record.call("JPEG2000 COD decomposition levels #{levels} differ from first observed value #{observed.first}")
+            end
             check_sizes(header, length, descriptor, rate, result[:unchecked_size_limits], record)
             header[:errors].each { |message| record.call(message) }
             result[:unchecked_overrides] |= header[:unchecked_overrides]
