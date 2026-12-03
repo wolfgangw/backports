@@ -57,6 +57,13 @@ class MediaHeadersTest < Minitest::Test
     assert_includes bad[:errors], 'SIZ dimensions differ from MXF picture descriptor'
   end
 
+  def test_4k_cod_progression_must_be_cprl
+    four_k = { width: 4096, height: 2160, profile: 4, payloads: Array.new(6, 'x') }
+    check = ->(bytes) { J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size)[:errors] }
+    assert_empty check.call(jpeg2000(**four_k))
+    assert_equal ['4K requires CPRL progression in COD'], check.call(jpeg2000(**four_k, progression: 0))
+  end
+
   def test_frame_limit_at_24_fps_including_first_and_last_codestream
     overhead = jpeg2000(payloads: ['', '', '']).bytesize
     frames = [1_302_084, 1_302_083, 1_302_090].map do |size|
