@@ -53,6 +53,13 @@ to IntrinsicDuration minus EntryPoint. Large durations remain reportable without
 overflowing timecode formatting. MPEG2 does not require JPEG2000 decomposition
 metadata.
 
+For filesystem DCPs, the inspector checks one volume and one chunk per asset
+under SMPTE ST 429-9:2014 and the MPEG Interop Package Constraints. It checks
+chunk paths, volume indices, offsets and lengths before inspecting the mapped
+files. A multi-chunk asset receives a legacy segmentation Hint. When the mapping
+cannot identify the complete file, its size, hash and content remain unchecked.
+A conflicting Length on an otherwise resolved asset still permits PKL hash verification.
+
 Picture-rate findings distinguish JPEG2000 cinema delivery from legacy Interop
 MPEG2 (24 or 24000/1001 fps). Fractional JPEG2000 video rates are reported as
 cinema-delivery compatibility errors, even when CPL and MXF metadata agree.
@@ -368,7 +375,7 @@ in backports to keep up-to-date.
 - JPEG2000 compressed-packet validation and deeper coding/profile checks
 - Decryption-key support for encrypted timed text; additional subtitle schema editions
 - IAB rendering/loudness and additional programme channel mappings
-- Assetmap options chunks, offsets, volume indices
+- Reassembly of legacy segmented or multi-volume deliveries
 
 # Thank you
 

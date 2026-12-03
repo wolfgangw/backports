@@ -50,12 +50,11 @@ class AssetmapPackingListTest < Minitest::Test
     end
   end
 
-  def test_interop_nonzero_chunk_offset_is_a_hint
+  def test_interop_nonzero_chunk_offset_cannot_map_the_whole_asset
     with_inspection_fixture do
       add_chunk_offset('ASSETMAP', 1)
       result = inspect_fixture
-      assert_empty result[:errors]
-      assert result[:hints].any? { |hint| hint.include?('Offset is "1"') }
+      assert result[:errors].any? { |error| error.include?('Offset is "1"') }
     end
   end
 
