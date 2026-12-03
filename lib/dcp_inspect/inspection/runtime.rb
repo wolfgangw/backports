@@ -1624,7 +1624,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
       when 'MainSound'
         reels_references[ index ][ :sound ] = true
       when 'MainSubtitle'
-        reels_references[ index ][ :subtitle ] = true
+        reels_references[ index ][ :subtitle ] = true if asset.namespace&.href == cpl_ns
       when 'ClosedCaption'
         reels_references[ index ][ :caption ] = true
       end
