@@ -3,7 +3,7 @@
     xmlns:xs="http://www.w3.org/2001/XMLSchema"
     elementFormDefault="qualified" attributeFormDefault="unqualified">
 
-<!-- Interop DCSubtitle (CineCanvas) schema by Mattias Mattsson, laid out like the ST 428-7 DCDMSubtitle schemas. DCSubtitle is not namespaced. Content models follow the DTD in Texas Instruments drawing 2504760 Rev C, Subtitle Specification (XML File Format) for DLP Cinema Projection Technology, Version 1.1 (2005-03-31), Appendix A.1. Attributes which Chapter 2 defines but the DTD omits are included: Font Underlined, Weight, AspectAdjust and Spacing (2.8), Rt AspectAdjust (2.13) and Rotate Direction (2.16). No attribute defaults are declared: the DTD has none and Font attributes are inherited (2.8). -->
+<!-- Interop DCSubtitle (CineCanvas) Version 1.1 schema by Mattias Iko Mattsson derived from DCSubtitle.v1.mattsson.xsd and laid out like the ST 428-7 DCDMSubtitle schemas. DCSubtitle is not namespaced. Content models follow the DTD in Texas Instruments drawing 2504760 Rev C, Subtitle Specification (XML File Format) for DLP Cinema Projection Technology, Version 1.1 (2005-03-31), Appendix A.1. Attributes which Chapter 2 defines but the DTD omits are included: Font Underlined, Weight, AspectAdjust and Spacing (2.8), Rt AspectAdjust (2.13) and Rotate Direction (2.16). No attribute defaults are declared: the DTD has none and Font attributes are inherited (2.8). -->
 
   <!-- DCSubtitle (2.1, 2.3 to 2.7) -->
   <xs:element name="DCSubtitle" type="DCSubtitleType"/>
@@ -26,14 +26,7 @@
       <xs:element name="Font" type="FontType" minOccurs="0" maxOccurs="unbounded"/>
       <xs:element name="Subtitle" type="SubtitleType" minOccurs="0" maxOccurs="unbounded"/>
     </xs:sequence>
-    <xs:attribute name="Version" use="required">
-      <xs:simpleType>
-        <xs:restriction base="xs:string">
-          <xs:enumeration value="1.0"/>
-          <xs:enumeration value="1.1"/>
-        </xs:restriction>
-      </xs:simpleType>
-    </xs:attribute>
+    <xs:attribute name="Version" type="xs:string" use="required"/>
   </xs:complexType>
 
   <!-- Subtitle (2.9) -->

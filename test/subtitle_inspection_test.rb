@@ -121,7 +121,7 @@ class SubtitleInspectionTest < Minitest::Test
 
   def interop_schema_findings(body, version: '1.1', time_out: '00:00:02:000')
     xml = Nokogiri::XML(<<~XML)
-      <DCSubtitle Version="#{version}">
+      <DCSubtitle#{%( Version="#{version}") if version}>
         <SubtitleID> #{fixture_uuid(6)} </SubtitleID><MovieTitle>Schema test</MovieTitle>
         <ReelNumber>1</ReelNumber><Language>English</Language>
         <LoadFont Id="theFont" URI="font.ttf">  </LoadFont>
@@ -149,6 +149,22 @@ class SubtitleInspectionTest < Minitest::Test
       %w[Size TimeOut].each do |name|
         assert findings.any? { |f| f[:code] == 'timed-text.schema.invalid' && f[:message].include?(name) }, findings.inspect
       end
+    end
+  end
+
+  def test_interop_schema_follows_dcsubtitle_version
+    with_inspection_fixture do
+      ruby = '<Text>a<Ruby><Rb>b</Rb><Rt>c</Rt></Ruby></Text>'
+      assert_empty interop_schema_findings(ruby, version: '1.1')
+      ['1.0', nil].each do |version|
+        findings = interop_schema_findings(ruby, version: version)
+        assert findings.any? { |f| f[:code] == 'timed-text.schema.invalid' && f[:message].include?('Ruby') }, findings.inspect
+      end
+      assert_empty interop_schema_findings('<Text>a</Text>', version: '1.0')
+      missing = interop_schema_findings('<Text>a</Text>', version: nil)
+      assert_equal [['timed-text.schema.version-missing', :hint]], missing.map { |f| f.values_at(:code, :severity) }
+      unknown = interop_schema_findings('<Text>a</Text>', version: '2.0')
+      assert_equal [['timed-text.schema.unchecked', :hint]], unknown.map { |f| f.values_at(:code, :severity) }
     end
   end
 end
