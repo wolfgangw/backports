@@ -100,4 +100,16 @@ class TimedTextTest < Minitest::Test
     smpte = document(spot(1, '00:00:01:00', '00:00:02:00', '<Text>a<Space Size="-2"/></Text>'), smpte: true)
     refute Checker.new(smpte).findings.any? { |f| f[:code] == 'timed-text.em-length.invalid' }
   end
+
+  def test_interop_version_is_1_0_or_1_1_when_present
+    xml = document(spot)
+    codes = -> { Checker.new(xml).findings.map { |f| f[:code] } }
+    refute_includes codes.call, 'timed-text.version.invalid'
+    %w[1.0 1.1].each do |version|
+      xml.root['Version'] = version
+      refute_includes codes.call, 'timed-text.version.invalid', version
+    end
+    xml.root['Version'] = '2.0'
+    assert_includes codes.call, 'timed-text.version.invalid'
+  end
 end

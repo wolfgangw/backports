@@ -74,6 +74,9 @@ module DcpInspect
           add('reel-number.mismatch', "Subtitle ReelNumber #{reel} differs from CPL reel #{@context[:reel]}", @xml.root, :hint)
         end
         add('language.suspicious', 'Subtitle Language contains no alphabetic character', @xml.root, :hint) if !@smpte && !value('Language').to_s.match?(/\p{L}/)
+        # TI CineCanvas defines DCSubtitle Version 1.0 (Rev B 2.1) and 1.1 (Rev C 2.1).
+        version = @xml.root['Version']
+        add('version.invalid', "DCSubtitle Version #{version.inspect} is neither 1.0 nor 1.1") if !@smpte && version && !%w[1.0 1.1].include?(version)
         return unless @smpte
         if @context[:descriptor_namespace] && @namespace != @context[:descriptor_namespace]
           add('namespace.mismatch', "Subtitle namespace #{@namespace} differs from MXF descriptor #{@context[:descriptor_namespace]}")
