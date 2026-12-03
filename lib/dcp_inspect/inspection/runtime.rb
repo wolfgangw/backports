@@ -2092,6 +2092,12 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
 
           end # File.exist?
 
+        elsif context[:unresolved_assets]&.key?(asset_id)
+          broken_assets << asset_id
+          cpl_referenced_assets << { asset_id => false }
+          cpl_referenced_assets_types << MStr::AssetTypeUnknown
+          meta_report = "Referenced asset has an unresolved AssetMap mapping; content unchecked"
+          cpl_referenced_assets_encrypted_inferred_from_key_id << asset_id if cpl_key_id
         else # ok case: Supplemental/VF/External
 
           case asset.node_name
