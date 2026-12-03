@@ -8,9 +8,9 @@ class TimedTextTest < Minitest::Test
   include InspectionFixture
   Checker = DcpInspect::Inspection::TimedText
 
-  def document(contents, smpte: false, extra: '')
+  def document(contents, smpte: false, extra: '', time_code_rate: 24)
     if smpte
-      Nokogiri::XML("<SubtitleReel xmlns='http://www.smpte-ra.org/schemas/428-7/2010/DCST'><Id>urn:uuid:#{fixture_uuid(6)}</Id><EditRate>24 1</EditRate><TimeCodeRate>24</TimeCodeRate>#{extra}<SubtitleList>#{contents}</SubtitleList></SubtitleReel>")
+      Nokogiri::XML("<SubtitleReel xmlns='http://www.smpte-ra.org/schemas/428-7/2010/DCST'><Id>urn:uuid:#{fixture_uuid(6)}</Id><EditRate>24 1</EditRate><TimeCodeRate>#{time_code_rate}</TimeCodeRate>#{extra}<SubtitleList>#{contents}</SubtitleList></SubtitleReel>")
     else
       Nokogiri::XML("<DCSubtitle><SubtitleID>#{fixture_uuid(6)}</SubtitleID><ReelNumber>1</ReelNumber><Language>English</Language>#{extra}#{contents}</DCSubtitle>")
     end
@@ -90,5 +90,26 @@ class TimedTextTest < Minitest::Test
       assert composition.checks.any? { |c| c.kind == :composition && c.status == :error }
       assert composition.checks.any? { |c| c.kind == :subtitles && c.status == :error }
     end
+  end
+
+  def test_unusable_time_code_rate_is_reported_once
+    xml = document(spot(1, '00:00:01:00', '00:00:02:00'), smpte: true, time_code_rate: 1001)
+    findings = Checker.new(xml).findings
+    assert_equal 1, findings.count { |f| f[:code] == 'timed-text.time-code-rate.invalid' }
+    refute findings.any? { |f| f[:code] == 'timed-text.time-code-rate.mismatch' }
+  end
+
+  def test_subtitle_time_code_field_widths_follow_time_code_rate
+    assert_equal Rational(0, 1), Checker.time('00:00:00:0', smpte: true, rate: 10)
+    assert_equal Rational(9, 10), Checker.time('00:00:00:9', smpte: true, rate: 10)
+    assert Checker.time('00:00:00:99', smpte: true, rate: 100)
+    assert Checker.time('00:00:00:100', smpte: true, rate: 101)
+    assert Checker.time('23:59:59:999', smpte: true, rate: 1000)
+    assert_nil Checker.time('00:00:00:100', smpte: true, rate: 100)
+    assert_nil Checker.time('00:00:00:999', smpte: true, rate: 99)
+    assert_nil Checker.time('24:00:00:00', smpte: true, rate: 24)
+    assert_nil Checker.time('00:00:00:24', smpte: true, rate: 24)
+    assert_nil Checker.time('00:00:00:1', smpte: true, rate: 24)
+    assert_nil Checker.time('00:00:01.00', smpte: true, rate: 24)
   end
 end

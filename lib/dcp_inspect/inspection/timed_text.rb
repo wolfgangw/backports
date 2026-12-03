@@ -79,7 +79,16 @@ module DcpInspect
         end
         edit_rate = Timing.rate(value('EditRate'))
         add('edit-rate.invalid', 'Subtitle EditRate is invalid') unless edit_rate
-        add('time-code-rate.mismatch', 'TimeCodeRate must equal EditRate rounded to the nearest integer') if edit_rate && @rate != edit_rate.round
+        # ST 428-7:2014 4.2.5 sizes the E+ field from TimeCodeRate - 1: one
+        # digit up to 10, two up to 100, three up to 1000. Outside that range
+        # no subtitle time code can be formed.
+        if @rate && !@rate.between?(1, 1000)
+          add('time-code-rate.invalid', "Subtitle TimeCodeRate #{@rate} must be between 1 and 1000")
+        elsif @rate.nil?
+          add('time-code-rate.invalid', 'Subtitle TimeCodeRate is missing, E+ fields cannot be checked', @xml.root, :hint)
+        elsif edit_rate && @rate != edit_rate.round
+          add('time-code-rate.mismatch', 'TimeCodeRate must equal EditRate rounded to the nearest integer')
+        end
         [@context[:edit_rate], @context[:descriptor_rate]].compact.each do |actual|
           add('edit-rate.mismatch', "Subtitle EditRate #{edit_rate} differs from CPL/MXF EditRate #{actual}") if edit_rate && edit_rate != actual
         end
