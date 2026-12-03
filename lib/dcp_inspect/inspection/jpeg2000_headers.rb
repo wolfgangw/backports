@@ -107,7 +107,18 @@ module DcpInspect
         # SMPTE ST 429-2:2023 10.3.3 (10.2.2 in :2011 to :2020): 5 wavelet transform
         # levels for 2K and 6 for 4K picture essence. Interop keeps the range above.
         if descriptor['Label Set Type'] == 'SMPTE' && levels != (four_k ? 6 : 5)
-          errors << "SMPTE requires #{four_k ? '6 decomposition levels for 4K' : '5 decomposition levels for 2K'}; found #{levels}"
+          errors << "SMPTE ST 429-2:2023 §10.3.3 requires #{four_k ? '6 decomposition levels for 4K' : '5 decomposition levels for 2K'}; found #{levels}"
+        end
+        # In a three-component cinema stream, Ccoc occupies one byte, followed
+        # by Scoc and the component's decomposition level count.
+        if components == 3
+          segments[0xff53].each do |coc|
+            if coc.bytesize < 7 || coc.getbyte(0) >= components
+              errors << 'Invalid cinema COC component index or segment length'
+            elsif coc.getbyte(2) != levels
+              errors << "JPEG2000 COC component #{coc.getbyte(0)} declares #{coc.getbyte(2)} decomposition levels; COD declares #{levels}"
+            end
+          end
         end
         errors << 'QCD guard bits do not match cinema resolution' unless qcd.getbyte(0) >> 5 == (four_k ? 2 : 1)
         ordered_parts = tiles.size == expected_parts && tiles.each_with_index.all? { |tile, index| tile[:tile].zero? && tile[:part] == index && [0, expected_parts].include?(tile[:parts]) }
