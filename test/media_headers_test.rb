@@ -195,6 +195,29 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
+  def test_component_override_must_use_the_same_level_count_as_cod
+    bytes = jpeg2000
+    position = bytes.index([0xff5c].pack('n'))
+    [4, 5].each do |levels|
+      coc = [1, 1, levels, 3, 3, 0, 0, 0x77, *([0x88] * levels)].pack('C*')
+      frame = bytes.dup.insert(position, [0xff53, coc.bytesize + 2].pack('nn') + coc)
+      findings = J2k.inspect_frame(StringIO.new(frame), 0, frame.bytesize)[:errors]
+      expected = levels == 5 ? [] : ['JPEG2000 COC component 1 declares 4 decomposition levels; COD declares 5']
+      assert_equal expected, findings
+    end
+  end
+
+  def test_smpte_requires_5_levels_for_2k_and_6_for_4k
+    smpte = { 'Label Set Type' => 'SMPTE' }
+    check = ->(bytes, descriptor) { J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size, descriptor)[:errors] }
+    four_k = { width: 4096, height: 2160, profile: 4, payloads: Array.new(6, 'x') }
+    assert_empty check.call(jpeg2000, smpte)
+    assert_empty check.call(jpeg2000(levels: 6, **four_k), smpte)
+    assert_equal ['SMPTE ST 429-2:2023 §10.3.3 requires 5 decomposition levels for 2K; found 4'], check.call(jpeg2000(levels: 4), smpte)
+    assert_equal ['SMPTE ST 429-2:2023 §10.3.3 requires 6 decomposition levels for 4K; found 5'], check.call(jpeg2000(**four_k), smpte)
+    assert_empty check.call(jpeg2000(levels: 4), { 'Label Set Type' => 'MXF Interop' })
+  end
+
   def test_klv_damage_stops_at_declared_boundary_without_resynchronizing
     Dir.mktmpdir do |dir|
       path = File.join(dir, 'broken.mxf')
