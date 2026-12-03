@@ -98,6 +98,14 @@ class MetadataTimingTest < Minitest::Test
     end
   end
 
+  def test_mxf_decomposition_levels_require_a_real_coding_style_property
+    header = "060e  len: 117 (JPEG2000PictureSubDescriptor)\n  Rsize = 3\n"
+    tools = Runtime::MxfTools
+    assert_nil tools.declared_decomposition_levels(header + "\nDecompositionLevels: 0\n")
+    assert_equal 0, tools.declared_decomposition_levels(header + "  CodingStyleDefault = 0104000101000303000077\n")
+    assert_equal 6, tools.declared_decomposition_levels(header + "  CodingStyleDefault = 0104000101060303000077888888888888\n")
+  end
+
   def test_mpeg2_does_not_require_jpeg2000_decomposition_metadata
     with_inspection_fixture do
       @metadata["picture.mxf"]["EssenceType"] = V::Mpeg2
