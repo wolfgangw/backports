@@ -8,7 +8,8 @@ class LogWriterTest < Minitest::Test
 
   def test_long_unicode_name_recovers_in_same_directory_without_clobbering
     Dir.mktmpdir do |dir|
-      path = File.join(dir, 'é' * 300 + '.txt')
+      # The ASCII prefix puts the 80-byte cut inside a two-byte é.
+      path = File.join(dir, 'x' + 'é' * 300 + '.txt')
       fallback = Writer.compact_path(path)
       File.write(fallback, 'existing')
       result = Writer.write(path, 'new', overwrite: true)
