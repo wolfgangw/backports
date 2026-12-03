@@ -371,10 +371,25 @@ module MxfTools
     metadata = Hash[out << et]
     if [MStr::Pictures, MStr::Stereoscopic_pictures].include?(et.last)
       # Some asdcplib versions cannot use -c with non-picture essence.
-      coding, = Open3.capture3('asdcp-info', *stereo_args, '-c', filename)
-      metadata['PictureEssenceCoding'] = coding[/^PictureEssenceCoding: (.+)$/, 1]
+      header, = Open3.capture3('asdcp-info', *stereo_args, '-H', '-c', filename, binmode: true)
+      metadata['PictureEssenceCoding'] = header[/^PictureEssenceCoding: (.+)$/, 1]
+      # -d prints an all-zero COD summary even when the optional ST 422
+      # CodingStyleDefault property is absent. Read NL from the property itself.
+      metadata.delete('DecompositionLevels')
+      declared = declared_decomposition_levels(header)
+      metadata['DecompositionLevels'] = declared if declared
     end
     metadata
+  end
+
+  def declared_decomposition_levels(header)
+    descriptors = header.scan(/^.*\(JPEG2000PictureSubDescriptor\)\r?\n((?:[^\n]+\n)*)/n)
+    return unless descriptors.size == 1
+
+    hex = descriptors.first.first[/^ *CodingStyleDefault = ([0-9a-fA-F]+)\s*$/, 1]
+    return unless hex && hex.size.even? && hex.size >= 20
+
+    hex[10, 2].to_i(16)
   end
 end # MxfTools
 include MxfTools
@@ -1570,7 +1585,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
   is_stereoscopic = Array.new # build a flag for naming convention checks
   composition_picture_aspect_ratios = Array.new
   composition_picture_resolutions = Array.new
-  composition_picture_decomposition_levels = Array.new
+  reel_levels = {}
   composition_picture_bitrates_max = Array.new
   composition_picture_bitrates_avg = Array.new
   composition_sound_channel_formats = Array.new
@@ -1821,17 +1836,17 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
               case asset.node_name
               when 'MainPicture', 'MainStereoscopicPicture'
 
-                # decomposition levels
-                if meta['EssenceType'] == MStr::Mpeg2
-                  # MPEG2 has no JPEG2000 decomposition levels.
-                elsif meta[ 'DecompositionLevels' ]
-                  picture_decomposition_levels = meta[ 'DecompositionLevels' ].to_i
-                  composition_picture_decomposition_levels << picture_decomposition_levels
-                else
-                  picture_decomposition_levels = nil
-                  composition_picture_decomposition_levels << nil
-                  errors << "#{ cpl_reel }: Expected to read image DecompositionLevels value but got nil ❌"
-                  cpl_errors = true
+                if [MStr::Pictures, MStr::Stereoscopic_pictures].include?(meta['EssenceType'])
+                  observed = media_result&.dig(:data, :observed_decomposition_levels)
+                  declared = Timing.units(meta['DecompositionLevels'])
+                  if observed && !observed.empty?
+                    reel_levels[reel_no] = [observed, 'observed']
+                  elsif declared
+                    reel_levels[reel_no] = [[declared], 'MXF declaration']
+                    reels_report << "#{cpl_reel}: JPEG2000 decomposition levels #{declared} (MXF declaration; essence levels unavailable)"
+                  else
+                    hints << "#{cpl_reel}: JPEG2000 decomposition levels unavailable from essence and MXF metadata"
+                  end
                 end
 
                 # width and height
@@ -2357,17 +2372,10 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
     cpl_errors = true
   end
 
-  # Check consistency of decomposition levels in picture essence
-  if composition_picture_decomposition_levels.uniq.size == 1 and composition_picture_decomposition_levels.first != nil
-    # we're good
-  elsif composition_picture_decomposition_levels.uniq.size == 1 and composition_picture_decomposition_levels.first == nil
-    errors << "CPL #{ cpl_id }: Failed to read DecompositionLevels from picture essence. Should not happen ❌"
+  if reel_levels.size > 1 && reel_levels.values.flat_map(&:first).uniq.size > 1
+    details = reel_levels.map { |number, (levels, source)| "Reel #{number}: #{levels.join('/')} (#{source})" }
+    errors << "CPL #{cpl_id}: Inconsistent JPEG2000 decomposition levels across the composition (#{details.join(', ')})"
     cpl_errors = true
-  else
-    unless composition_picture_decomposition_levels.size == 0 # Supplemental/VF/External
-      errors << "CPL #{ cpl_id }: Found inconsistent image DecompositionLevels values across the composition (#{ composition_picture_decomposition_levels.each_with_index.map { |v, index| 'Reel ' + ( index + 1 ).to_s + ': ' + v.to_s }.join( ', ' ) }). This will produce visual artefacts in reel transitions ❌"
-      cpl_errors = true
-    end
   end
 
   # Set up composition_picture_aspect_ratio

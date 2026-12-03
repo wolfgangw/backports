@@ -167,6 +167,15 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
+  def test_level_change_without_mxf_declaration_in_second_stereo_eye
+    with_track(Mxf::J2K, [jpeg2000, jpeg2000(levels: 4)]) do |path|
+      result = J2k.inspect_track(path, 'EssenceType' => 'Stereoscopic pictures', 'ContainerDuration' => '1')
+      assert_equal [5, 4], result[:observed_decomposition_levels]
+      assert_equal 1, result[:errors].size
+      assert_equal [1, 2, 2], result[:errors].first.values_at(:count, :first_codestream, :last_codestream)
+    end
+  end
+
   def test_cod_decomposition_levels_are_compared_to_descriptor
     bytes = jpeg2000
     assert_empty J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size, { 'DecompositionLevels' => '5' })[:errors]

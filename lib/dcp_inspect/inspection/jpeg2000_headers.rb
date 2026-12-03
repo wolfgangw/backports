@@ -208,7 +208,7 @@ module DcpInspect
       end
 
       def inspect_track(path, descriptor = {})
-        result = { codestreams: 0, checked: 0, errors: [], unchecked_size_limits: [], unchecked_overrides: [], first_header: nil,
+        result = { codestreams: 0, checked: 0, observed_decomposition_levels: [], errors: [], unchecked_size_limits: [], unchecked_overrides: [], first_header: nil,
           descriptor_fields_checked: SIZ_FIELDS.select { |field| descriptor.key?(field) },
           unchecked_descriptor_fields: SIZ_FIELDS.reject { |field| descriptor.key?(field) },
           scope: 'Plaintext JPEG2000 headers and tile-part boundaries; compressed packets/pixels unchecked' }
@@ -229,6 +229,12 @@ module DcpInspect
             header = inspect_frame(io, offset, length, descriptor)
             result[:checked] += 1
             result[:first_header] ||= header.reject { |k, _| k == :errors }
+            levels = header[:decomposition_levels]
+            observed = result[:observed_decomposition_levels]
+            observed << levels unless observed.include?(levels)
+            if levels != observed.first
+              record.call("JPEG2000 COD decomposition levels #{levels} differ from first observed value #{observed.first}")
+            end
             check_sizes(header, length, descriptor, rate, result[:unchecked_size_limits], record)
             header[:errors].each { |message| record.call(message) }
             result[:unchecked_overrides] |= header[:unchecked_overrides]
