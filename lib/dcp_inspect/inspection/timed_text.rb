@@ -43,6 +43,7 @@ module DcpInspect
         inspect_fonts
         inspect_subtitles
         inspect_stereo if @smpte
+        inspect_em_lengths unless @smpte
         inspect_resources
         @summary = { format: @smpte ? 'SMPTE' : 'Interop', count: @subtitles.size,
           first_time_in: @first&.to_s, last_time_out: @last&.to_s,
@@ -87,6 +88,20 @@ module DcpInspect
         expected_type = { 'MainSubtitle' => 'MainSubtitle', 'MainCaption' => 'Caption' }[@context[:kind]]
         if expected_type && value('DisplayType') && value('DisplayType') != expected_type
           add('display-type.mismatch', "Subtitle DisplayType #{value('DisplayType')} does not match #{expected_type}")
+        end
+      end
+
+      # Interop lengths carry an "em" suffix, so the limits which the ST 428-7
+      # schemas express as xs:decimal facets are checked here. TI CineCanvas
+      # Rev C: Font Spacing (2.8), Rt Size, Offset and Spacing (2.13),
+      # Space Size (2.14).
+      def inspect_em_lengths
+        @xml.xpath('//Font/@Spacing | //Rt/@Size | //Rt/@Offset | //Rt/@Spacing | //Space/@Size').each do |attribute|
+          node = attribute.parent
+          em = attribute.value[/\A(-?\d+(?:\.\d+)?)em\z/, 1]&.to_r
+          positive = node.name == 'Rt' && attribute.name == 'Size'
+          next if em && (positive ? em > 0 : em >= -1)
+          add('em-length.invalid', "#{node.name} #{attribute.name} #{attribute.value.inspect} is not an em length #{positive ? 'greater than 0em' : 'of -1em or more'}", node)
         end
       end
 
