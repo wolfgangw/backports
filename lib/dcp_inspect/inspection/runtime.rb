@@ -1624,7 +1624,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
       when 'MainSound'
         reels_references[ index ][ :sound ] = true
       when 'MainSubtitle'
-        reels_references[ index ][ :subtitle ] = true
+        reels_references[ index ][ :subtitle ] = true if asset.namespace&.href == cpl_ns
       when 'ClosedCaption'
         reels_references[ index ][ :caption ] = true
       end
@@ -2092,6 +2092,12 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
 
           end # File.exist?
 
+        elsif context[:unresolved_assets]&.key?(asset_id)
+          broken_assets << asset_id
+          cpl_referenced_assets << { asset_id => false }
+          cpl_referenced_assets_types << MStr::AssetTypeUnknown
+          meta_report = "Referenced asset has an unresolved AssetMap mapping; content unchecked"
+          cpl_referenced_assets_encrypted_inferred_from_key_id << asset_id if cpl_key_id
         else # ok case: Supplemental/VF/External
 
           case asset.node_name
@@ -2492,6 +2498,15 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
         hints << "CPL #{ cpl_id }: #{ reels_report.last }"
       end
       cpl_reels_references_complete << false
+    end
+  end
+
+  # SMPTE RDD 52:2020 section 8.3.1: If a MainSubtitle track is present on any reel
+  # it shall be present on all reels. Application profile (Bv2.1), hence a hint
+  if cpl_ns == MStr::Smpte_cpl
+    reels_without_subtitle = reels_references.each_index.reject { |index| reels_references[index][:subtitle] }.map { |index| (index + 1).to_s }
+    if reels_without_subtitle.any? && reels_without_subtitle.size < reels_references.size
+      hints << "CPL #{cpl_id}: MainSubtitle is not referenced in #{plural('Reel', reels_without_subtitle)} #{reels_without_subtitle.join(', ')}. SMPTE RDD 52:2020 8.3.1 (Bv2.1) requires MainSubtitle on all reels if present on any reel"
     end
   end
 

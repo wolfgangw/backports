@@ -67,7 +67,7 @@ module InspectionFixture
         "<ChunkList><Chunk><Path>#{name}</Path></Chunk></ChunkList></Asset>"
     end.join
     File.write(File.join(@directory, "ASSETMAP"), "<AssetMap xmlns='#{V::Interop_am}'>" \
-      "<Id>urn:uuid:#{fixture_uuid(1)}</Id><AssetList>#{mapped}</AssetList></AssetMap>")
+      "<Id>urn:uuid:#{fixture_uuid(1)}</Id><VolumeCount>1</VolumeCount><AssetList>#{mapped}</AssetList></AssetMap>")
   end
 
   def inspect_fixture(*flags, audio: false, hashes: false, stdout: StringIO.new)
