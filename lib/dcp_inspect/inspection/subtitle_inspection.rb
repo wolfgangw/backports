@@ -11,6 +11,13 @@ module DcpInspect
           'http://www.smpte-ra.org/schemas/428-7/2010/DCST' => 'DCDMSubtitle-2010.xsd',
           'http://www.smpte-ra.org/schemas/428-7/2014/DCST' => 'DCDMSubtitle-2014.xsd'
         }.freeze
+        # Interop DCSubtitle is not namespaced; the Version attribute selects
+        # the schema. TI 2504760 Rev B (2003-05-12) specifies Version 1.0,
+        # Rev C (2005-03-31) Version 1.1 (2.1 and Appendix A.1 in both).
+        INTEROP_SUBTITLE_SCHEMAS = {
+          '1.0' => 'DCSubtitle-1.0.xsd',
+          '1.1' => 'DCSubtitle-1.1.xsd'
+        }.freeze
         def inspect_subtitle_document(document, path, dict, context, embedded: false)
           expected = embedded ? 'SubtitleReel' : 'DCSubtitle'
           return { findings: [{ severity: :error, code: 'timed-text.root.invalid', message: "Expected #{expected}, got #{document.root&.name}" }], summary: {} } unless document.root&.name == expected
@@ -48,13 +55,17 @@ module DcpInspect
           end
           findings = inspection.findings + membership_findings
           if options.schema_validate
-            schema = embedded ? SMPTE_SUBTITLE_SCHEMAS[document.root.namespace&.href] : 'DCSubtitle.v1.mattsson.xsd'
+            # Only Version 1.0 lets the attribute be omitted (Rev B Appendix
+            # A.1: #IMPLIED, Rev C: #REQUIRED), so that schema is the fallback.
+            version = document.root['Version']
+            findings << { severity: :hint, code: 'timed-text.schema.version-missing', message: 'DCSubtitle has no Version attribute; schema-checked as Version 1.0' } unless embedded || version
+            schema = embedded ? SMPTE_SUBTITLE_SCHEMAS[document.root.namespace&.href] : INTEROP_SUBTITLE_SCHEMAS[version || '1.0']
             if schema
               @schema_store.validate(document, schema).each do |error|
                 findings << { severity: :error, code: 'timed-text.schema.invalid', message: error.message.strip, line: error.line }
               end
             else
-              findings << { severity: :hint, code: 'timed-text.schema.unchecked', message: "No installed subtitle schema for #{document.root.namespace&.href}; semantic/resource checks only" }
+              findings << { severity: :hint, code: 'timed-text.schema.unchecked', message: "No installed subtitle schema for #{embedded ? document.root.namespace&.href : "DCSubtitle Version #{version}"}; semantic/resource checks only" }
             end
           end
           { findings: findings, summary: inspection.summary, resource_memberships: memberships.values }

@@ -91,4 +91,25 @@ class TimedTextTest < Minitest::Test
       assert composition.checks.any? { |c| c.kind == :subtitles && c.status == :error }
     end
   end
+
+  def test_interop_em_lengths_respect_ti_limits
+    body = '<Font Spacing="-1.5em"><Text>a<Space Size="-1em"/><Ruby><Rb>b</Rb><Rt Size="0em" Offset="-1em" Spacing="0.5em">c</Rt></Ruby><Space Size="2"/></Text></Font>'
+    findings = Checker.new(document(spot(1, '00:00:01:000', '00:00:02:000', body))).findings
+    messages = findings.select { |f| f[:code] == 'timed-text.em-length.invalid' }.map { |f| f[:message][/\A\S+ \S+ \S+/] }
+    assert_equal ['Font Spacing "-1.5em"', 'Rt Size "0em"', 'Space Size "2"'], messages.sort
+    smpte = document(spot(1, '00:00:01:00', '00:00:02:00', '<Text>a<Space Size="-2"/></Text>'), smpte: true)
+    refute Checker.new(smpte).findings.any? { |f| f[:code] == 'timed-text.em-length.invalid' }
+  end
+
+  def test_interop_version_is_1_0_or_1_1_when_present
+    xml = document(spot)
+    codes = -> { Checker.new(xml).findings.map { |f| f[:code] } }
+    refute_includes codes.call, 'timed-text.version.invalid'
+    %w[1.0 1.1].each do |version|
+      xml.root['Version'] = version
+      refute_includes codes.call, 'timed-text.version.invalid', version
+    end
+    xml.root['Version'] = '2.0'
+    assert_includes codes.call, 'timed-text.version.invalid'
+  end
 end

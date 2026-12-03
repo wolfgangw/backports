@@ -914,7 +914,7 @@ def schema_validate_xml( xml, file )
   case asdcp_type
     # special handling as DCSubtitle files are not namespaced
   when 'DCSubtitle'
-    xsd_file = 'DCSubtitle.v1.mattsson.xsd'
+    xsd_file = SubtitleInspection::INTEROP_SUBTITLE_SCHEMAS[ xml.root[ 'Version' ] || '1.0' ]
   else
     case asdcp_type
     when 'AssetMap'
