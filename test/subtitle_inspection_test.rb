@@ -119,14 +119,14 @@ class SubtitleInspectionTest < Minitest::Test
     end
   end
 
-  def interop_schema_findings(body, version: '1.1')
+  def interop_schema_findings(body, version: '1.1', time_out: '00:00:02:000')
     xml = Nokogiri::XML(<<~XML)
       <DCSubtitle Version="#{version}">
         <SubtitleID> #{fixture_uuid(6)} </SubtitleID><MovieTitle>Schema test</MovieTitle>
         <ReelNumber>1</ReelNumber><Language>English</Language>
         <LoadFont Id="theFont" URI="font.ttf">  </LoadFont>
         <Font Id="theFont" Color="ffffffff" EffectColor="FF000000" Size="42">
-          <Subtitle SpotNumber="1" TimeIn="00:00:01:000" TimeOut="00:00:02:000" FadeUpTime="20">#{body}</Subtitle>
+          <Subtitle SpotNumber="1" TimeIn="00:00:01:000" TimeOut="#{time_out}" FadeUpTime="20">#{body}</Subtitle>
         </Font>
       </DCSubtitle>
     XML
@@ -139,6 +139,16 @@ class SubtitleInspectionTest < Minitest::Test
       assert_empty interop_schema_findings('<Text HAlign="center" VAlign="bottom" VPosition="20.00">a<Space Size="2.5em"/><Ruby><Rb>b</Rb><Rt Size="0.5em" Position="before" Offset="0.5em" Spacing="0em">c</Rt></Ruby><Rotate Direction="right">d</Rotate></Text>')
       findings = interop_schema_findings('<Text Halign="center">a</Text>')
       assert findings.any? { |f| f[:code] == 'timed-text.schema.invalid' && f[:message].include?('Halign') }, findings.inspect
+    end
+  end
+
+  def test_interop_schema_leaves_tick_and_em_ranges_to_the_inspector
+    with_inspection_fixture do
+      assert_empty interop_schema_findings('<Text>a<Space Size="-0.5em"/></Text>', time_out: '00:00:02:250')
+      findings = interop_schema_findings('<Text>a<Space Size="-0.5"/></Text>', time_out: '00:61:02:000')
+      %w[Size TimeOut].each do |name|
+        assert findings.any? { |f| f[:code] == 'timed-text.schema.invalid' && f[:message].include?(name) }, findings.inspect
+      end
     end
   end
 end
