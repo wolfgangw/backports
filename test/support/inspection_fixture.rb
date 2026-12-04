@@ -9,6 +9,7 @@ require "dcp_inspect/inspection/runtime"
 module InspectionFixture
   Runtime = DcpInspect::Inspection::Runtime
   V = DcpInspect::Inspection::Vocabulary
+  XML_PROLOG = %(<?xml version="1.0" encoding="UTF-8"?>\n)
 
   def fixture_uuid(number)
     format("00000000-0000-4000-8000-%012d", number)
@@ -43,11 +44,11 @@ module InspectionFixture
 
   def write_cpl(reels: nil, namespace: V::Interop_cpl)
     reels ||= [reference("MainPicture", 4) + reference("MainSound", 5)]
-    xml = "<CompositionPlaylist xmlns='#{namespace}'><Id>urn:uuid:#{fixture_uuid(3)}</Id>" \
+    xml = "#{XML_PROLOG}<CompositionPlaylist xmlns='#{namespace}'><Id>urn:uuid:#{fixture_uuid(3)}</Id>" \
       "<IssueDate>2026-01-01T00:00:00Z</IssueDate><ContentTitleText>Metadata test</ContentTitleText>" \
       "<ContentKind>feature</ContentKind><ReelList>" + reels.each_with_index.map { |assets, index|
         "<Reel><Id>urn:uuid:#{fixture_uuid(10 + index)}</Id><AssetList>#{assets}</AssetList></Reel>"
-      }.join + "</ReelList></CompositionPlaylist>"
+      }.join + "</ReelList></CompositionPlaylist>\n"
     File.write(File.join(@directory, "CPL.xml"), xml)
   end
 
@@ -60,14 +61,14 @@ module InspectionFixture
       "<Asset><Id>urn:uuid:#{fixture_uuid(number)}</Id><Hash>#{Digest::SHA1.file(path).base64digest}</Hash>" \
         "<Size>#{File.size(path)}</Size><Type>#{type}</Type></Asset>"
     end.join
-    File.write(File.join(@directory, "PKL.xml"), "<PackingList xmlns='#{V::Interop_pkl}'>" \
-      "<Id>urn:uuid:#{fixture_uuid(2)}</Id><AssetList>#{pkl_assets}</AssetList></PackingList>")
+    File.write(File.join(@directory, "PKL.xml"), "#{XML_PROLOG}<PackingList xmlns='#{V::Interop_pkl}'>" \
+      "<Id>urn:uuid:#{fixture_uuid(2)}</Id><AssetList>#{pkl_assets}</AssetList></PackingList>\n")
     mapped = [[2, "PKL.xml", ""], *assets].uniq { |number, name, _| [number, name] }.map do |number, name, _|
       "<Asset><Id>urn:uuid:#{fixture_uuid(number)}</Id>#{number == 2 ? '<PackingList/>' : ''}" \
         "<ChunkList><Chunk><Path>#{name}</Path></Chunk></ChunkList></Asset>"
     end.join
-    File.write(File.join(@directory, "ASSETMAP"), "<AssetMap xmlns='#{V::Interop_am}'>" \
-      "<Id>urn:uuid:#{fixture_uuid(1)}</Id><VolumeCount>1</VolumeCount><AssetList>#{mapped}</AssetList></AssetMap>")
+    File.write(File.join(@directory, "ASSETMAP"), "#{XML_PROLOG}<AssetMap xmlns='#{V::Interop_am}'>" \
+      "<Id>urn:uuid:#{fixture_uuid(1)}</Id><VolumeCount>1</VolumeCount><AssetList>#{mapped}</AssetList></AssetMap>\n")
   end
 
   def inspect_fixture(*flags, audio: false, hashes: false, stdout: StringIO.new)

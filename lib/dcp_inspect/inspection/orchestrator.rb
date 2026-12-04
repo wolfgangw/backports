@@ -152,6 +152,10 @@ module DcpInspect
               am_errors = true
             end
 
+            # SMPTE ST 429-2:2023 6.3 does not list the ST 429-9 AssetMap among the
+            # documents bound to ST 429-17, hence hints for SMPTE and Interop alike
+            record_xml_constraints(package(am_file), false, "AM #{am_id}", errors, hints, inspection_run, assetmap_model)
+
             #
             # Good to go minus possible namespace issue
             #
@@ -415,6 +419,8 @@ module DcpInspect
                   @logger.debug errors.last
                 end
               end
+
+              pkl_errors = true if record_xml_constraints(pkl_file, pkl_namespace == MStr::Smpte_pkl, "PKL #{pkl_id}", errors, hints, inspection_run, pkl_model)
 
               if @c14n_available
                 signature_result = check_signature( xml )
