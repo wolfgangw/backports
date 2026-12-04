@@ -118,4 +118,18 @@ class SubtitleInspectionTest < Minitest::Test
       assert composition.checks.any? { |check| check.kind == :subtitles && check.status == :ok }
     end
   end
+
+  def test_xml_constraints_are_hints_for_interop_and_errors_for_smpte
+    with_inspection_fixture do
+      interop = "<DCSubtitle><SubtitleID>#{fixture_uuid(6)}</SubtitleID><ReelNumber>1</ReelNumber><Language>en</Language><Subtitle SpotNumber='1' TimeIn='00:00:01:000' TimeOut='00:00:02:000'><Text>Hello</Text></Subtitle></DCSubtitle>"
+      result = runtime.inspect_subtitle_document(Nokogiri::XML(interop), 'subtitle.xml', {}, {}, data: interop)
+      found = result[:findings].select { |f| f[:code] == 'timed-text.xml-constraints' }
+      assert_equal [:hint], found.map { |f| f[:severity] }.uniq
+      assert found.any? { |f| f[:message].include?('XML prolog is missing') }
+
+      smpte = "<SubtitleReel xmlns='http://www.smpte-ra.org/schemas/428-7/2010/DCST'><Id>urn:uuid:#{fixture_uuid(6)}</Id><ContentTitleText>Test</ContentTitleText><IssueDate>2026-10-03T00:00:00Z</IssueDate><EditRate>24 1</EditRate><TimeCodeRate>24</TimeCodeRate><SubtitleList><Subtitle TimeIn='00:00:01:00' TimeOut='00:00:02:00'><Text>Hello</Text></Subtitle></SubtitleList></SubtitleReel>"
+      result = runtime.inspect_subtitle_document(Nokogiri::XML(smpte), 'subtitle.xml', {}, {}, embedded: true, data: smpte)
+      assert result[:findings].any? { |f| f[:code] == 'timed-text.xml-constraints' && f[:severity] == :error }
+    end
+  end
 end

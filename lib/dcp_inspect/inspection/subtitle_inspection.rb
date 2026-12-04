@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 require_relative 'timed_text'
 require_relative 'timed_text_extraction'
+require_relative 'xml_constraints'
 
 module DcpInspect
   module Inspection
@@ -11,7 +12,7 @@ module DcpInspect
           'http://www.smpte-ra.org/schemas/428-7/2010/DCST' => 'DCDMSubtitle-2010.xsd',
           'http://www.smpte-ra.org/schemas/428-7/2014/DCST' => 'DCDMSubtitle-2014.xsd'
         }.freeze
-        def inspect_subtitle_document(document, path, dict, context, embedded: false)
+        def inspect_subtitle_document(document, path, dict, context, embedded: false, data: nil)
           expected = embedded ? 'SubtitleReel' : 'DCSubtitle'
           return { findings: [{ severity: :error, code: 'timed-text.root.invalid', message: "Expected #{expected}, got #{document.root&.name}" }], summary: {} } unless document.root&.name == expected
           resource_dict = context[:resource_dict] || dict || {}
@@ -47,6 +48,12 @@ module DcpInspect
             end
           end
           findings = inspection.findings + membership_findings
+          # SMPTE ST 429-2:2023 6.3 binds ST 428-7 timed text to ST 429-17; hints for Interop DCSubtitle
+          if data
+            XmlConstraints.findings(data, embedded).each do |severity, message|
+              findings << { severity: severity, code: 'timed-text.xml-constraints', message: message }
+            end
+          end
           if options.schema_validate
             schema = embedded ? SMPTE_SUBTITLE_SCHEMAS[document.root.namespace&.href] : 'DCSubtitle.v1.mattsson.xsd'
             if schema
@@ -65,8 +72,9 @@ module DcpInspect
             return { findings: [{ severity: :hint, code: 'timed-text.encrypted.unchecked', message: 'Encrypted timed text: XML and resources were not inspected (no decryption key)' }], summary: {} }
           end
           TimedTextExtraction.open(path) do |xml_path, _directory|
-            document = Nokogiri::XML(File.binread(xml_path)) { |config| config.strict.nonet }
-            inspect_subtitle_document(document, xml_path, dict, context, embedded: true)
+            data = File.binread(xml_path)
+            document = Nokogiri::XML(data) { |config| config.strict.nonet }
+            inspect_subtitle_document(document, xml_path, dict, context, embedded: true, data: data)
           end
         rescue TimedTextExtraction::Unavailable => error
           { findings: [{ severity: :hint, code: 'timed-text.extraction.unavailable', message: error.message }], summary: {} }

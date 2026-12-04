@@ -2087,7 +2087,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
                   entry_point: entry_point, duration: duration,
                   pkl_id: context[:pkl_id], pkl_asset_ids: context[:pkl_asset_ids],
                   resource_dict: context[:resource_dict]
-                }.merge(subtitle_picture))
+                }.merge(subtitle_picture), data: File.binread(asset_file))
                 failed = record_subtitle_findings(subtitle_result, "#{cpl_reel}: DCSubtitle #{asset_id}", errors, hints, inspection_run, cpl_model)
                 cpl_errors ||= failed
                 meta_report = "DCSubtitle, #{subtitle_result[:summary][:count]} subtitles; last TimeOut #{subtitle_result[:summary][:last_time_out]} s"
