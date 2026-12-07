@@ -915,6 +915,9 @@ def schema_validate_xml( xml, file )
     # special handling as DCSubtitle files are not namespaced
   when 'DCSubtitle'
     xsd_file = SubtitleInspection::INTEROP_SUBTITLE_SCHEMAS[ xml.root[ 'Version' ] || '1.0' ]
+    unless xsd_file
+      return false, unknown_interop_schema_findings(xml).map { |finding| "#{file}: #{finding[:message]}" }
+    end
   else
     case asdcp_type
     when 'AssetMap'

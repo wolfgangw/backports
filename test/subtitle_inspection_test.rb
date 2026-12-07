@@ -167,4 +167,43 @@ class SubtitleInspectionTest < Minitest::Test
       assert_equal [['timed-text.schema.unchecked', :hint]], unknown.map { |f| f.values_at(:code, :severity) }
     end
   end
+
+  def test_unknown_interop_version_keeps_shared_schema_findings
+    with_inspection_fixture do
+      xml = Nokogiri::XML(<<~XML)
+        <DCSubtitle Version="2.0">
+          <SubtitleID>#{fixture_uuid(6)}</SubtitleID>
+          <ReelNumber>1</ReelNumber><Language>English</Language>
+          <Subtitle TimeIn="00:00:01.5" TimeOut="00:00:03.5">
+            <Text><Ruby><Rb>b</Rb><Rt>c</Rt></Ruby></Text>
+          </Subtitle>
+        </DCSubtitle>
+      XML
+      path = File.join(@directory, 'subtitle.xml')
+      runner = runtime(schema: true)
+      inspect = ->(instance) { instance.inspect_subtitle_document(xml, path, {}, {})[:findings] }
+      findings = inspect.call(runner)
+      assert_equal 1, findings.count { |f| f[:code] == 'timed-text.version.invalid' && f[:severity] == :error }
+      assert_equal 1, findings.count { |f| f[:code] == 'timed-text.schema.unchecked' && f[:severity] == :hint }
+      errors = findings.select { |f| f[:code] == 'timed-text.schema.invalid' }
+      assert_equal 1, errors.size
+      assert_match(/MovieTitle/, errors.first[:message])
+      assert_equal 3, errors.first[:line]
+
+      # After the sequence error is fixed, both schemas can reach Subtitle.
+      xml.at_xpath('//ReelNumber').add_previous_sibling('<MovieTitle>Test</MovieTitle>')
+      errors = inspect.call(runner).select { |f| f[:code] == 'timed-text.schema.invalid' }
+      assert_equal 1, errors.size
+      assert_match(/SpotNumber/, errors.first[:message])
+      assert_equal '2.0', xml.root['Version']
+      valid, messages = runner.schema_validate_xml(xml, path)
+      refute valid
+      assert messages.any? { |message| message.include?('SpotNumber') }
+      refute messages.any? { |message| message.include?('no namespace') }
+
+      skipped = inspect.call(runtime(schema: false))
+      assert skipped.any? { |f| f[:code] == 'timed-text.version.invalid' }
+      refute skipped.any? { |f| f[:code].start_with?('timed-text.schema.') }
+    end
+  end
 end

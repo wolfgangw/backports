@@ -64,11 +64,31 @@ module DcpInspect
               @schema_store.validate(document, schema).each do |error|
                 findings << { severity: :error, code: 'timed-text.schema.invalid', message: error.message.strip, line: error.line }
               end
+            elsif embedded
+              findings << { severity: :hint, code: 'timed-text.schema.unchecked', message: "No installed subtitle schema for #{document.root.namespace&.href}; semantic/resource checks only" }
             else
-              findings << { severity: :hint, code: 'timed-text.schema.unchecked', message: "No installed subtitle schema for #{embedded ? document.root.namespace&.href : "DCSubtitle Version #{version}"}; semantic/resource checks only" }
+              findings.concat(unknown_interop_schema_findings(document))
             end
           end
           { findings: findings, summary: inspection.summary, resource_memberships: memberships.values }
+        end
+
+        def unknown_interop_schema_findings(document)
+          version = document.root['Version']
+          findings = [{ severity: :hint, code: 'timed-text.schema.unchecked',
+            message: "No installed schema for DCSubtitle Version #{version.inspect}; reporting schema errors common to the supported editions" }]
+          # Substitute each edition on a copy so its fixed Version does not obscure
+          # content diagnostics. Match the node path too: several elements can share a line.
+          candidate = document.dup
+          diagnostics = INTEROP_SUBTITLE_SCHEMAS.map do |edition, schema|
+            candidate.root['Version'] = edition
+            @schema_store.validate(candidate, schema).map { |error| [error.path, error.line, error.message.strip] }
+          end
+          diagnostics.reduce(:&).each do |_path, line, message|
+            findings << { severity: :error, code: 'timed-text.schema.invalid', line: line,
+              message: "All supported CineCanvas editions report: #{message}" }
+          end
+          findings
         end
 
         def inspect_embedded_subtitle(path, meta, dict, context)
