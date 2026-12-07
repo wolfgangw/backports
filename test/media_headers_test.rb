@@ -146,6 +146,65 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
+  def inspect_j2k_frame(frame)
+    J2k.inspect_frame(StringIO.new(frame), 0, frame.bytesize)
+  end
+
+  def insert_main_marker(segment)
+    frame = jpeg2000
+    frame.insert(frame.index([0xff90].pack('n')), segment)
+  end
+
+  def test_forbidden_cinema_markers_name_the_marker_and_header
+    { 0xff5e => 'RGN', 0xff60 => 'PPM', 0xff61 => 'PPT' }.each do |marker, name|
+      segment = [marker, 5, 0, 0, 0].pack('nnC3')
+      { 'main' => insert_main_marker(segment), 'tile-part' => jpeg2000(tile_header: segment) }.each do |where, frame|
+        result = inspect_j2k_frame(frame)
+        assert_equal ["Cinema JPEG2000 forbids #{name} in the #{where} header"], result[:errors].uniq
+        assert_empty result[:unchecked_overrides]
+      end
+    end
+  end
+
+  def plt(index, *bytes)
+    [0xff58, bytes.size + 3, index, *bytes].pack('nnC*')
+  end
+
+  def test_plt_is_optional_and_indices_are_local_to_each_tile_part
+    assert_empty inspect_j2k_frame(jpeg2000)[:errors]
+    frame = jpeg2000(tile_header: plt(1, 1) + plt(0, 0x81, 0), payloads: ['x' * 129] * 3)
+    assert_empty inspect_j2k_frame(frame)[:errors]
+    assert_includes inspect_j2k_frame(insert_main_marker(plt(0, 1)))[:errors], 'PLT is permitted only in a tile-part header'
+  end
+
+  def test_invalid_plt_headers_are_reported_and_next_codestream_is_checked
+    cases = {
+      plt(0) => /lacks a packet length/,
+      plt(0, 1) * 2 => /Duplicate PLT index/,
+      plt(0, 0x80) + plt(1, 1) => /incomplete packet length/,
+      plt(0, 0xff, 0x7f) => /exceeds tile-part length/,
+      plt(0, 1, 1) => /exceed tile-part payload/
+    }
+    cases.each do |segment, expected|
+      with_track(Mxf::J2K, [jpeg2000(tile_header: segment), jpeg2000]) do |path|
+        result = J2k.inspect_track(path)
+        assert_equal 2, result[:codestreams]
+        assert result[:errors].any? { |f| expected.match?(f[:message]) && f[:last_codestream] == 1 }
+      end
+    end
+  end
+
+  def test_siz_must_immediately_follow_soc
+    frame = jpeg2000.insert(2, [0xff64, 4, 0].pack('nnn'))
+    assert_match(/SIZ must immediately follow SOC/, assert_raises(J2k::Error) { inspect_j2k_frame(frame) }.message)
+  end
+
+  def test_tile_header_cannot_supply_main_header_coding_parameters
+    cod = [0xff52, 2].pack('nn')
+    findings = inspect_j2k_frame(jpeg2000(tile_header: cod))[:errors]
+    assert_equal ['Cinema tile-part header contains main-header marker 0xff52'], findings.uniq
+  end
+
   def test_every_siz_descriptor_field_is_compared_to_essence
     bytes = jpeg2000
     fields = { 'Rsize' => '3', 'Xsize' => '1998', 'Ysize' => '1080', 'XOsize' => '0', 'YOsize' => '0',
