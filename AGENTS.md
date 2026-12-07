@@ -21,7 +21,7 @@ gem install nokogiri ttfunk base64
 gem install rake minitest
 ```
 
-Install asdcplib CLI tools and FFmpeg through the host's package/build setup and put them on `PATH`. `asdcp-info` is required; audio analysis also requires `asdcp-unwrap` and `ffmpeg` with the `ebur128` and `astats` filters, plus POSIX `mkfifo`. Optional `fd`/`fdfind` accelerates discovery; Ruby traversal is the fallback.
+Install asdcplib CLI tools and FFmpeg through the host's package/build setup and put them on `PATH`. `asdcp-info` is required; audio analysis also requires `ffmpeg` with the `ebur128` and `astats` filters. Embedded subtitle extraction uses `asdcp-unwrap`. Optional `fd`/`fdfind` accelerates discovery; Ruby traversal is the fallback.
 
 Run from the checkout, or deploy `dcp_inspect`, `lib/`, `VERSION`, and `xsd/` together, preserving their relative layout. The distribution is a standalone executable plus library files.
 

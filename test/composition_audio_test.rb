@@ -119,41 +119,66 @@ class CompositionAudioTest < Minitest::Test
     end
   end
 
+  def test_ambiguous_layout_skips_both_measurements
+    with_inspection_fixture do
+      @metadata['sound.mxf'].merge!('ChannelCount' => '12', 'BlockAlign' => '36')
+      inspected = inspect_fixture(audio: true)
+      cpl = inspected[:inspection_run].compositions.values.first
+      assert_match(/Reel programme loudness not measured: .*ambiguous/, cpl.reels.first.assets.last.details)
+      check = cpl.checks.find { |item| item.kind == :composition_audio }
+      assert_equal :skipped, check.status
+      assert_includes check.message, 'ambiguous'
+      refute check.details.key?(:integrated_lufs)
+    end
+  end
+
   def test_native_pcm_mca_and_composition_exclude_hi
     skip 'native audio tools unavailable' unless %w[ffmpeg asdcp-wrap].all? { |tool| system(tool, tool == 'ffmpeg' ? '-version' : '-V', out: File::NULL, err: File::NULL) }
     Dir.mktmpdir do |dir|
       wav, mxf_path = File.join(dir, 'audio.wav'), File.join(dir, 'audio.mxf')
-      signal = 'aevalsrc=0.01*sin(2*PI*1000*t)|0|0|0|0|0|0.5*sin(2*PI*500*t)|0:s=48000:d=2'
+      signal = 'aevalsrc=(0.01+0.79*lt(t\,1)+0.09*gte(t\,2))*sin(2*PI*1000*t)|0|0|0|0|0|0.5*sin(2*PI*500*t)|0:s=48000:d=3'
       _out, diagnostic, status = Open3.capture3('ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', signal, '-c:a', 'pcm_s24le', wav)
       assert status.success?, diagnostic
       _out, diagnostic, status = Open3.capture3('asdcp-wrap', '-L', '-a', fixture_uuid(5), '-m', '51(L,R,C,LFE,Ls,Rs),HI,VIN', wav, mxf_path)
       assert status.success?, diagnostic
-      inspector = runtime
-      inspector.instance_variable_set(:@package_dir, dir)
-      references = [12, 0].each_with_index.map do |entry, index|
-        { kind: 'MainSound', id: 'audio', reel_no: index + 1, entry_point: entry, duration: 12, edit_rate_ratio: '24/1' }
-      end
-      result = inspector.composition_audio_measurement(references, 2, { 'audio' => 'audio.mxf' }, true)
-      refute result[:skipped], result.inspect
-      refute result[:error], result.inspect
-      assert_equal 48_000, result[:samples]
-      assert_equal [6, 7], result[:channel_mapping][:excluded_channels]
-      assert_equal 'MCA dictionary IDs and soundfield links', result[:channel_mapping][:source]
-      assert_operator result[:integrated_lufs], :<, -35
-
       native_meta = Runtime::MxfTools.mxf_inspect(mxf_path)
       with_inspection_fixture do
         FileUtils.cp(mxf_path, File.join(@directory, 'sound.mxf'))
         @metadata['sound.mxf'] = native_meta
-        @metadata['picture.mxf']['ContainerDuration'] = '48'
-        write_cpl(reels: [reference('MainPicture', 4, duration: '48', intrinsic: '48') + reference('MainSound', 5, duration: '48', intrinsic: '48')])
+        @metadata['picture.mxf']['ContainerDuration'] = '72'
+        reel = ->(entry, duration) do
+          reference('MainPicture', 4, entry: entry, duration: duration, intrinsic: '72') +
+            reference('MainSound', 5, entry: entry, duration: duration, intrinsic: '72')
+        end
+        write_cpl(reels: [reel.call('24', '24')])
+        write_package
+        output = StringIO.new
+        inspected = inspect_fixture(audio: true, stdout: output)
+        assert_empty inspected[:errors]
+        cpl = inspected[:inspection_run].compositions.values.first
+        check = cpl.checks.find { |item| item.kind == :composition_audio }
+        assert_equal :info, check.status
+        assert_equal 48_000, check.details[:samples]
+        assert_equal [6, 7], check.details[:channel_mapping][:excluded_channels]
+        assert_equal 'MCA dictionary IDs and soundfield links', check.details[:channel_mapping][:source]
+        quiet_lufs = check.details[:integrated_lufs]
+        assert_operator quiet_lufs, :<, -35
+        assert_includes cpl.reels.first.assets.last.details, "Reel programme loudness: #{quiet_lufs} LUFS"
+        assert_equal 1, output.string.scan('Audio analysis: Done').size
+
+        # Reuse the track with a different EntryPoint and implied Duration.
+        # The first second of the MXF and the louder HI channel are never selected.
+        write_cpl(reels: [reel.call('24', '24'), reel.call('48', nil)])
         write_package
         inspected = inspect_fixture(audio: true)
         assert_empty inspected[:errors]
-        check = inspected[:inspection_run].compositions.values.first.checks.find { |item| item.kind == :composition_audio }
-        assert_equal :info, check.status
+        cpl = inspected[:inspection_run].compositions.values.first
+        check = cpl.checks.find { |item| item.kind == :composition_audio }
         assert_equal 96_000, check.details[:samples]
-        assert_operator check.details[:integrated_lufs], :<, -35
+        levels = cpl.reels.map { |r| Float(r.assets.last.details[/Reel programme loudness: ([-.0-9]+) LUFS/, 1]) }
+        assert_equal quiet_lufs, levels.first
+        assert_in_delta 20, levels.last - levels.first, 0.1
+        assert_operator check.details[:integrated_lufs], :>, levels.sum / 2 + 5
       end
     end
   end

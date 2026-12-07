@@ -242,20 +242,24 @@ Both checks run with `--nh --na`, and their findings and summaries appear in
 composition `jpeg2000` and `iab` check details in structured exports. They do not
 perform active-picture detection.
 
-With audio analysis enabled, each CPL's selected MainSound EntryPoint/Duration
-windows are streamed in reel order through one continuous FFmpeg EBU R128
-measurement. Integrated loudness is measured across the composition, not
-averaged from reel LUFS values. Programme channels are selected from supported
-MCA labels and soundfield links or explicitly reported channel-format mappings;
-HI, VI, and synchronization channels are excluded. Ambiguous mappings,
-incompatible reel formats, encrypted audio, and unavailable assets produce an
-explicit skipped result. IAB is not rendered or included in this measurement.
+Each MainSound reel line reports integrated programme loudness (LUFS), loudness
+range (LU), and true peak (dBTP) over the CPL playback interval. Measurement
+starts at EntryPoint and covers Duration, defaulting to the end of the asset
+when Duration is absent. The bars show sample peaks of the mapped programme
+channels within that same interval.
 
-Composition integrated loudness, loudness range, and true peak appear in the
-report and `composition_audio` check details. Measurements are informational:
-there is no universal target-LUFS pass/fail threshold. Existing per-asset audio
-statistics remain available and are labeled as all-channel asset measurements.
-`--na` skips these waveform and loudness analyses.
+For a single reel, the composition reports the same measurement. For multiple
+reels, the inspector streams their selected PCM windows in CPL order through
+one continuous FFmpeg EBU R128 measurement, preserving gating across reel
+boundaries. The report and structured `composition_audio` check include the
+composition result.
+
+Both measurements select the programme channels using supported MCA labels and
+soundfield links or the reported channel-format mapping. HI, VI, and sync
+channels are excluded. IAB is not rendered. An ambiguous mapping, unavailable
+PCM, or a window shorter than the 400 ms gate gets an explicit skip reason.
+Individual reels can still be measured when their formats are incompatible
+across a composition. Loudness is informational. `--na` skips audio analysis.
 
 ## Ruby API
 
