@@ -57,6 +57,27 @@ class MediaHeadersTest < Minitest::Test
     assert_includes bad[:errors], 'SIZ dimensions differ from MXF picture descriptor'
   end
 
+  def test_4k_cod_progression_must_be_cprl
+    four_k = { width: 4096, height: 2160, profile: 4, payloads: Array.new(6, 'x') }
+    check = ->(bytes) { J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size)[:errors] }
+    assert_empty check.call(jpeg2000(**four_k))
+    assert_equal ['4K requires CPRL progression in COD'], check.call(jpeg2000(**four_k, progression: 0))
+  end
+
+  def test_4k_component_size_requires_both_cod_and_poc_progressions
+    four_k = { width: 4096, height: 2160, profile: 4, levels: 6, payloads: ['x' * 1_302_084, '', '', '', '', ''] }
+    frames = [jpeg2000(**four_k), jpeg2000(**four_k, progression: 0), jpeg2000(**four_k, include_poc: false)]
+    with_track(Mxf::J2K, frames) do |path|
+      errors = J2k.inspect_track(path, 'SampleRate' => '24/1')[:errors]
+      assert_equal({
+        'Codestream exceeds 1302083 bytes at 24 fps' => [3, 1, 3],
+        '2K portion of component 0 exceeds 1041666 bytes at 24 fps' => [1, 1, 1],
+        '4K requires CPRL progression in COD' => [1, 2, 2],
+        '4K requires the two cinema CPRL progressions in one POC' => [1, 3, 3]
+      }, errors.to_h { |f| [f[:message], f.values_at(:count, :first_codestream, :last_codestream)] })
+    end
+  end
+
   def test_frame_limit_at_24_fps_including_first_and_last_codestream
     overhead = jpeg2000(payloads: ['', '', '']).bytesize
     frames = [1_302_084, 1_302_083, 1_302_090].map do |size|
