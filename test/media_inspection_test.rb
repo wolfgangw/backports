@@ -97,6 +97,41 @@ class MediaInspectionTest < Minitest::Test
     end
   end
 
+  def test_two_reel_cpl_maps_track_findings_through_each_reels_trim
+    [1, 2].each do |eyes|
+      with_inspection_fixture do
+        kind = eyes == 2 ? 'MainStereoscopicPicture' : 'MainPicture'
+        @metadata['picture.mxf'].merge!('EssenceType' => V::Stereoscopic_pictures, 'SampleRate' => '48/1') if eyes == 2
+        # Both reels reference the same track. Flag the last eye of edit unit
+        # 24 and the first eye of unit 47 (zero-based), plus a fault in unit 48.
+        first = 25 * eyes
+        last = 47 * eyes + 1
+        outside = 48 * eyes + 1
+        frames = Array.new(240 * eyes, jpeg2000)
+        frames[first - 1] = frames[last - 1] = jpeg2000(block_style: 1)
+        frames[outside - 1] = 'broken'
+        File.binwrite(File.join(@directory, 'picture.mxf'), mxf(*frames.map { |f| klv(Mxf::J2K + "\x01".b, f) }))
+
+        reels = [[0, 48], [24, 24]].map do |entry, duration|
+          reference(kind, 4, "<FrameRate>#{24 * eyes} 1</FrameRate>", entry: entry, duration: duration) +
+            reference('MainSound', 5, entry: entry, duration: duration)
+        end
+        write_cpl(reels: reels)
+        write_package
+        errors = inspect_fixture[:errors]
+        expected_times = [%w[00:00:01:00 00:00:01:23], %w[00:00:02:00 00:00:02:23]]
+        expected_times.each_with_index do |(start_tc, end_tc), index|
+          findings = errors.select { |line| line.include?("Reel #{index + 1}: #{kind}") }
+          repeated = findings.find { |line| line.include?('codeblocks') }
+          assert_includes repeated.to_s,
+            "2 occurrences; first frame/codestream #{first} at composition #{start_tc}; last #{last} at composition #{end_tc}"
+          fault = findings.find { |line| line.include?('Missing JPEG2000 SOC') }
+          assert_includes fault.to_s, "first frame/codestream #{outside} outside EntryPoint/Duration"
+        end
+      end
+    end
+  end
+
   def test_findings_report_occurrences_with_first_and_last_composition_positions
     host = Object.new.extend(DcpInspect::Inspection::Runtime::MediaInspection)
     line = lambda do |finding, timeline|
