@@ -212,6 +212,10 @@ codestream. Findings identify the field, declared/observed values and affected
 codestream count. Missing descriptor fields and encrypted essence are explicitly
 unchecked. It skips compressed packet bodies; it does not decode pixels. Coding overrides
 outside the implemented subset produce an explicit partial-coverage hint.
+The scanner checks marker placement, rejects RGN and packed packet headers
+(PPM/PPT), and accepts optional PLT segments in tile-part headers. It checks
+PLT indices, encoded lengths, and the available tile-part byte budget. Verifying
+each length against the corresponding packet requires a packet-level scan.
 
 IAB/Atmos inspection walks plaintext IAFrames and checks element boundaries,
 frame metadata, bed channels, IDs, and audio-data references. Reports include
@@ -220,6 +224,13 @@ counts separately. These are observed definitions, not descriptor capacity or
 simultaneously active/rendered object counts. Audio payload coding and full
 application-profile conformance are not validated; unknown elements are reported
 as partial coverage. Encrypted essence is explicitly unchecked.
+
+Repeated JPEG2000 and IAB findings are reported once per referenced track file,
+with the number of occurrences and the first and last affected codestream/frame.
+Where the composition timeline is known, both carry their composition position,
+counted across reels from each asset's EntryPoint in the format used for
+markers; positions outside EntryPoint/Duration are flagged as such. Structured
+exports keep track-file positions only.
 
 Both checks run with `--nh --na`, and their findings and summaries appear in
 composition `jpeg2000` and `iab` check details in structured exports. They do not
