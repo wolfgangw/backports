@@ -233,7 +233,8 @@ as partial coverage. Encrypted essence is explicitly unchecked.
 
 Repeated JPEG2000 and IAB findings are reported once per referenced track file,
 with the number of occurrences (`Nx`) and the first and last affected MXF
-codestream/frame, counted from 1 within the track file.
+codestream/frame, counted from 1 within the track file. Track-wide findings,
+such as missing essence or a mismatch with the declared count, omit positions.
 Where the composition timeline is known, both carry their composition position,
 counted across reels from each asset's EntryPoint in the format used for
 markers; positions outside EntryPoint/Duration are flagged as such. Structured

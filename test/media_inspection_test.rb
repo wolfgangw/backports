@@ -142,9 +142,9 @@ class MediaInspectionTest < Minitest::Test
           findings = errors.select { |line| line.include?("Reel #{index + 1}: #{kind}") }
           repeated = findings.find { |line| line.include?('codeblocks') }
           assert_includes repeated.to_s,
-            "2 occurrences; first frame/codestream #{first} at composition #{start_tc}; last #{last} at composition #{end_tc}"
+            "2x; first MXF codestream #{first} at composition #{start_tc}, last #{last} at composition #{end_tc}"
           fault = findings.find { |line| line.include?('Missing JPEG2000 SOC') }
-          assert_includes fault.to_s, "first frame/codestream #{outside} outside EntryPoint/Duration"
+          assert_includes fault.to_s, "first MXF codestream #{outside} outside EntryPoint/Duration"
         end
       end
     end
@@ -163,7 +163,7 @@ class MediaInspectionTest < Minitest::Test
     assert_equal 'p: jpeg2000: m (3x; first MXF codestream 25 outside EntryPoint/Duration, last 240 at composition 01:00:03:23)', line.call(finding, reel.merge(duration: 96, per_unit: 2))
     assert_equal 'p: jpeg2000: m (3x; first MXF codestream 25, last 240)', line.call(finding, nil)
     assert_equal 'p: jpeg2000: m (1x)', line.call({ message: 'm', count: 1 }, reel)
-    assert_equal 'p: jpeg2000: m; largest 110 bytes, 10 over (1x; first MXF codestream 25 at composition 01:00:00:00)',
+    assert_equal 'p: jpeg2000: m; largest 110 bytes, 10 bytes over (1x; first MXF codestream 25 at composition 01:00:00:00)',
       line.call({ message: 'm', count: 1, first_codestream: 25, last_codestream: 25, max_bytes: 110, limit_bytes: 100 }, reel)
     assert_equal 'p: iab: m (2x; first MXF frame 25, last 26)', line.call({ message: 'm', count: 2, first_frame: 25, last_frame: 26 }, nil, :iab)
   end

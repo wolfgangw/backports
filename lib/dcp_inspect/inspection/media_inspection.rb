@@ -69,7 +69,7 @@ module DcpInspect
             noun = result[:kind] == :iab ? 'frame' : 'codestream'
             data[:errors].each do |finding|
               measurement = finding[:max_bytes] ? "; largest #{finding[:max_bytes]} bytes" : ''
-              measurement += ", #{finding[:max_bytes] - finding[:limit_bytes]} over" if finding[:limit_bytes]
+              measurement += ", #{finding[:max_bytes] - finding[:limit_bytes]} bytes over" if finding[:limit_bytes]
               first, last = finding[:first_frame] || finding[:first_codestream], finding[:last_frame] || finding[:last_codestream]
               span = first ? "; first MXF #{noun} #{media_finding_position(first, timeline)}" : ''
               span += ", last #{media_finding_position(last, timeline)}" if last && last != first

@@ -317,11 +317,15 @@ module DcpInspect
           end
           yield result[:codestreams] if block_given?
         end
-        record.call('No plaintext JPEG2000 codestreams found') if result[:codestreams].zero?
+        result[:errors] = issues.values
+        if result[:codestreams].zero?
+          result[:errors] << { message: 'No plaintext JPEG2000 codestreams found', count: 1 }
+        end
         expected = Timing.units(descriptor['ContainerDuration'])
         expected *= 2 if expected && descriptor['EssenceType'].to_s.downcase.include?('stereoscopic')
-        record.call("MXF declares #{expected} codestreams; found #{result[:codestreams]}") if expected && expected != result[:codestreams]
-        result[:errors] = issues.values
+        if expected && expected != result[:codestreams]
+          result[:errors] << { message: "MXF declares #{expected} codestreams; found #{result[:codestreams]}", count: 1 }
+        end
         result
       rescue MxfEssence::Error, SystemCallError => error
         result[:errors] = issues.values + [{ message: error.message, count: 1 }]

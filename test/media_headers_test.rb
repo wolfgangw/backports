@@ -78,6 +78,20 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
+  def test_track_wide_findings_have_no_essence_position
+    [[J2k, Mxf::J2K, jpeg2000, 'codestreams', 'No plaintext JPEG2000 codestreams found'],
+     [Iab, Mxf::IAB, iab_frame, 'frames', 'No plaintext IAB essence frames found']].each do |scanner, key, frame, units, missing|
+      [[], [frame]].each do |frames|
+        with_track(key, frames) do |path|
+          findings = scanner.inspect_track(path, 'ContainerDuration' => '2', 'SampleRate' => '24/1')[:errors]
+          expected = frames.empty? ? [{ message: missing, count: 1 }] : []
+          expected << { message: "MXF declares 2 #{units}; found #{frames.size}", count: 1 }
+          assert_equal expected, findings
+        end
+      end
+    end
+  end
+
   def test_frame_limit_at_24_fps_including_first_and_last_codestream
     overhead = jpeg2000(payloads: ['', '', '']).bytesize
     frames = [1_302_084, 1_302_083, 1_302_090].map do |size|
@@ -100,7 +114,7 @@ class MediaHeadersTest < Minitest::Test
         errors = J2k.inspect_track(path, descriptor)[:errors]
         assert_equal 1, errors.size
         assert_includes errors.first[:message], 'component 1 exceeds 520833 bytes'
-        assert_equal [1, 2, 520_834], errors.first.values_at(:count, :first_codestream, :max_bytes)
+        assert_equal [1, 2, 520_834, 520_833], errors.first.values_at(:count, :first_codestream, :max_bytes, :limit_bytes)
       end
       [{}, { 'SampleRate' => '96/1' }, stereo.merge('SampleRate' => '24/1')].each do |descriptor|
         result = J2k.inspect_track(path, descriptor)
@@ -122,7 +136,7 @@ class MediaHeadersTest < Minitest::Test
     with_track(Mxf::J2K, frames) do |path|
       result = J2k.inspect_track(path, descriptor)
       assert_empty result[:unchecked_size_limits]
-      assert_equal [325_521, 651_042], result[:errors].map { |f| f[:max_bytes] }.sort
+      assert_equal [[325_521, 325_520], [651_042, 651_041]], result[:errors].map { |f| f.values_at(:max_bytes, :limit_bytes) }.sort
       assert result[:errors].all? { |f| f[:count] == 1 && f[:first_codestream] == 2 }
       assert result[:errors].any? { |f| f[:message].include?('combined chroma') }
       result = J2k.inspect_track(path, descriptor.merge('SampleRate' => '48/1'))
