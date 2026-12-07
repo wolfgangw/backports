@@ -112,4 +112,18 @@ class TimedTextTest < Minitest::Test
     xml.root['Version'] = '2.0'
     assert_includes codes.call, 'timed-text.version.invalid'
   end
+
+  def test_interop_em_boundaries_for_each_attribute
+    body = '<Font Spacing="-1em"><Text>a<Space Size="-1em"/><Ruby><Rb>b</Rb>' \
+      '<Rt Size="0.001em" Offset="-1em" Spacing="-1em">c</Rt></Ruby></Text></Font>'
+    xml = document(spot(1, '00:00:01:000', '00:00:02:000', body))
+    xml.root['Version'] = '1.1'
+    errors = -> { Checker.new(xml).findings.select { |f| f[:code] == 'timed-text.em-length.invalid' } }
+    assert_empty errors.call
+
+    xml.xpath('//Font/@Spacing | //Space/@Size | //Rt/@Offset | //Rt/@Spacing').each { |attr| attr.value = '-1.001em' }
+    xml.at_xpath('//Rt')['Size'] = '0em'
+    assert_equal ['Font Spacing', 'Rt Offset', 'Rt Size', 'Rt Spacing', 'Space Size'],
+      errors.call.map { |f| f[:message].split.first(2).join(' ') }.sort
+  end
 end
