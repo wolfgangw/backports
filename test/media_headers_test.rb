@@ -88,7 +88,7 @@ class MediaHeadersTest < Minitest::Test
       errors = J2k.inspect_track(path, 'SampleRate' => '24/1')[:errors]
       assert_equal 1, errors.size
       assert_includes errors.first[:message], '1302083 bytes'
-      assert_equal [2, 1, 3, 1_302_090], errors.first.values_at(:count, :first_codestream, :last_codestream, :max_bytes)
+      assert_equal [2, 1, 3, 1_302_090, 1_302_083], errors.first.values_at(:count, :first_codestream, :last_codestream, :max_bytes, :limit_bytes)
     end
   end
 
