@@ -14,6 +14,8 @@ module DcpInspect
         '060e2b34040101090401020203010104' => 4,
         '060e2b340401010d0e16020203010103' => :phfr
       }.freeze
+      MAIN_HEADER_MARKERS = [0xff51, 0xff52, 0xff53, 0xff55, 0xff57, 0xff5c, 0xff5d, 0xff5f, 0xff63].freeze
+      FORBIDDEN_MARKERS = { 0xff5e => 'RGN', 0xff60 => 'PPM', 0xff61 => 'PPT' }.freeze
       module_function
       def read(io, count, limit)
         raise Error, 'JPEG2000 marker extends beyond the codestream' if count < 0 || io.pos + count > limit
@@ -24,19 +26,43 @@ module DcpInspect
       def u16(bytes, offset = 0) = bytes.byteslice(offset, 2)&.unpack1('n')
       def u32(bytes, offset = 0) = bytes.byteslice(offset, 4)&.unpack1('N')
 
+      # T.800 A.7.3: each PLT segment ends on a complete packet length.
+      # Only the total is needed here; packet bodies are skipped at SOD.
+      def plt_bytes(bytes, indices, limit)
+        raise Error, 'PLT segment lacks a packet length' if bytes.size < 2
+        index = bytes.getbyte(0)
+        raise Error, "Duplicate PLT index #{index} in tile-part header" if indices[index]
+        indices[index] = true
+        total = length = 0
+        (1...bytes.size).each do |i|
+          byte = bytes.getbyte(i)
+          length = (length << 7) | (byte & 127)
+          raise Error, 'PLT packet length exceeds tile-part length' if length > limit
+          if byte < 128
+            total += length
+            length = 0
+          end
+        end
+        raise Error, 'PLT segment ends with an incomplete packet length' if bytes.getbyte(-1) >= 128
+        total
+      end
+
       def inspect_frame(io, start, size, descriptor = {})
         limit = start + size
         io.seek(start)
         raise Error, 'Missing JPEG2000 SOC' unless read(io, 2, limit) == "\xff\x4f".b
         segments, tiles, errors = Hash.new { |h, k| h[k] = [] }, [], []
         tile_end = nil
+        plt_indices = {}
+        plt_total = 0
         ended = false
         markers = 0
         while io.pos < limit
           markers += 1
           raise Error, 'JPEG2000 header marker count exceeds inspection limit' if markers > 16_384
           offset = io.pos
-          marker = u16(read(io, 2, limit))
+          marker = u16(read(io, 2, tile_end || limit))
+          raise Error, 'SIZ must immediately follow SOC' if markers == 1 && marker != 0xff51
           if marker == 0xffd9
             raise Error, 'EOC before tile-part SOD' if tile_end
             ended = true
@@ -45,12 +71,16 @@ module DcpInspect
           end
           if marker == 0xff93
             raise Error, 'SOD without a bounded SOT tile part' unless tile_end && tile_end >= io.pos
+            errors << 'PLT packet lengths exceed tile-part payload' if plt_total > tile_end - io.pos
             io.seek(tile_end)
             tile_end = nil
             next
           end
-          raise Error, "Invalid JPEG2000 marker 0x#{marker.to_s(16)}" unless (marker & 0xff00) == 0xff00
-          length = u16(read(io, 2, limit))
+          raise Error, "Invalid JPEG2000 marker 0x#{marker.to_s(16)}" unless marker.between?(0xff01, 0xfffe)
+          raise Error, 'Expected SOT or EOC after tile-part data' if !tiles.empty? && !tile_end && marker != 0xff90
+          raise Error, 'Unexpected SOC, SOP or EPH in JPEG2000 header' if [0xff4f, 0xff91, 0xff92].include?(marker)
+          next if (0xff30..0xff3f).cover?(marker) # Extension markers without a length field.
+          length = u16(read(io, 2, tile_end || limit))
           raise Error, 'Invalid marker segment length' unless length >= 2
           bytes = read(io, length - 2, tile_end || limit)
           if marker == 0xff90
@@ -60,9 +90,26 @@ module DcpInspect
             raise Error, 'Invalid or unbounded SOT tile-part length' if span < 14 || offset + span > limit
             tile_end = offset + span
             tiles << { tile: tile, length: span, part: part, parts: parts }
-          else
-            errors << "Cinema tile-part header contains marker 0x#{marker.to_s(16)}" if tile_end && marker != 0xff64
-            segments[marker] << bytes
+            plt_indices.clear
+            plt_total = 0
+          elsif FORBIDDEN_MARKERS.key?(marker)
+            errors << "Cinema JPEG2000 forbids #{FORBIDDEN_MARKERS[marker]} in the #{tile_end ? 'tile-part' : 'main'} header"
+          elsif marker == 0xff58
+            if tile_end
+              plt_total += plt_bytes(bytes, plt_indices, tiles.last[:length])
+            else
+              errors << 'PLT is permitted only in a tile-part header'
+            end
+          elsif marker == 0xff64
+            errors << 'Invalid COM marker length or registration' if bytes.size < 2 || u16(bytes) > 1
+          elsif MAIN_HEADER_MARKERS.include?(marker)
+            if tile_end
+              errors << "Cinema tile-part header contains main-header marker 0x#{marker.to_s(16)}"
+            else
+              segments[marker] << bytes
+            end
+          elsif (0xff66..0xff69).cover?(marker)
+            errors << "Cinema JPEG2000 disallows error-protection marker 0x#{marker.to_s(16)}"
           end
         end
         errors << 'Missing JPEG2000 EOC' unless ended
@@ -100,9 +147,11 @@ module DcpInspect
           errors << "MXF JPEG2000 descriptor DecompositionLevels=#{descriptor['DecompositionLevels'].inspect} differs from essence COD levels=#{levels}"
         end
         errors << 'COD must declare one quality layer' unless u16(cod, 2) == 1
+        # T.800 (2019), Table A.46 and footnote 1: DCPs use the 9-7 filter in COD and COC.
+        errors << 'COD must declare the 9-7 irreversible wavelet transform' unless cod.getbyte(9).zero?
         errors << 'COD requires 32x32 codeblocks with zero coding-style flags' unless cod.byteslice(6, 3).bytes == [3, 3, 0]
         errors << 'COD declares invalid cinema coding parameters/precincts' unless
-          levels.between?(four_k ? 1 : 0, four_k ? 6 : 5) && [0, 1].include?(cod.getbyte(4)) && [0, 1].include?(cod.getbyte(9)) &&
+          levels.between?(four_k ? 1 : 0, four_k ? 6 : 5) && [0, 1].include?(cod.getbyte(4)) &&
           cod.getbyte(0) & 1 == 1 && cod.getbyte(0) & ~7 == 0 && cod.byteslice(10..).bytes == [0x77] + [0x88] * levels
         # SMPTE ST 429-2:2023 10.3.3 (10.2.2 in :2011 to :2020): 5 wavelet transform
         # levels for 2K and 6 for 4K picture essence. Interop keeps the range above.
@@ -115,8 +164,13 @@ module DcpInspect
           segments[0xff53].each do |coc|
             if coc.bytesize < 7 || coc.getbyte(0) >= components
               errors << 'Invalid cinema COC component index or segment length'
-            elsif coc.getbyte(2) != levels
+              next
+            end
+            if coc.getbyte(2) != levels
               errors << "JPEG2000 COC component #{coc.getbyte(0)} declares #{coc.getbyte(2)} decomposition levels; COD declares #{levels}"
+            end
+            unless coc.getbyte(6).zero?
+              errors << "JPEG2000 COC component #{coc.getbyte(0)} must declare the 9-7 irreversible wavelet transform; found #{coc.getbyte(6)}"
             end
           end
         end
@@ -125,15 +179,18 @@ module DcpInspect
         errors << "Cinema requires #{expected_parts} ordered tile parts" unless ordered_parts
         if four_k
           expected = [[0, 0, 1, levels, 3, 4], [levels, 0, 1, levels + 1, 3, 4]].map { |entry| entry.pack('CCnCCC') }.join
-          cinema_progression = segments[0xff5f] == [expected]
-          errors << '4K requires the two cinema CPRL progressions in one POC' unless cinema_progression
+          # T.800 Table A.46 lists progression order CPRL for Rsiz 4 as well as the POC.
+          valid_poc = segments[0xff5f] == [expected]
+          cod_cprl = cod.getbyte(1) == 4
+          errors << '4K requires the two cinema CPRL progressions in one POC' unless valid_poc
+          errors << '4K requires CPRL progression in COD' unless cod_cprl
+          cinema_progression = cod_cprl && valid_poc
         else
           cinema_progression = cod.getbyte(1) == 4 && segments[0xff5f].empty?
           errors << '2K requires CPRL progression and no POC' unless cinema_progression
         end
-        # COC/QCC and ROI alter common-header interpretation. Do not silently
-        # report a clean subset when this inspector cannot validate overrides.
-        overrides = [0xff53, 0xff5d, 0xff5e].select { |m| segments[m].any? }
+        # Component overrides still have fields outside this inspection's scope.
+        overrides = [0xff53, 0xff5d].select { |m| segments[m].any? }
         tlm = segments[0xff55]
         entries = []
         tlm.each_with_index do |bytes, index|
@@ -252,7 +309,7 @@ module DcpInspect
               record.call("JPEG2000 COD decomposition levels #{levels} differ from first observed value #{observed.first}")
             end
             check_sizes(header, length, descriptor, rate, result[:unchecked_size_limits], record)
-            header[:errors].each { |message| record.call(message) }
+            header[:errors].uniq.each { |message| record.call(message) }
             result[:unchecked_overrides] |= header[:unchecked_overrides]
           rescue Error => error
             record.call(error.message)
