@@ -212,6 +212,10 @@ codestream. Findings identify the field, declared/observed values and affected
 codestream count. Missing descriptor fields and encrypted essence are explicitly
 unchecked. It skips compressed packet bodies; it does not decode pixels. Coding overrides
 outside the implemented subset produce an explicit partial-coverage hint.
+The scanner checks marker placement, rejects RGN and packed packet headers
+(PPM/PPT), and accepts optional PLT segments in tile-part headers. It checks
+PLT indices, encoded lengths, and the available tile-part byte budget. Verifying
+each length against the corresponding packet requires a packet-level scan.
 
 IAB/Atmos inspection walks plaintext IAFrames and checks element boundaries,
 frame metadata, bed channels, IDs, and audio-data references. Reports include
