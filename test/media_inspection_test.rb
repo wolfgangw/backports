@@ -142,9 +142,9 @@ class MediaInspectionTest < Minitest::Test
           findings = errors.select { |line| line.include?("Reel #{index + 1}: #{kind}") }
           repeated = findings.find { |line| line.include?('codeblocks') }
           assert_includes repeated.to_s,
-            "2 occurrences; first frame/codestream #{first} at composition #{start_tc}; last #{last} at composition #{end_tc}"
+            "2x; first MXF codestream #{first} at composition #{start_tc}, last #{last} at composition #{end_tc}"
           fault = findings.find { |line| line.include?('Missing JPEG2000 SOC') }
-          assert_includes fault.to_s, "first frame/codestream #{outside} outside EntryPoint/Duration"
+          assert_includes fault.to_s, "first MXF codestream #{outside} outside EntryPoint/Duration"
         end
       end
     end
@@ -152,16 +152,19 @@ class MediaInspectionTest < Minitest::Test
 
   def test_findings_report_occurrences_with_first_and_last_composition_positions
     host = Object.new.extend(DcpInspect::Inspection::Runtime::MediaInspection)
-    line = lambda do |finding, timeline|
+    line = lambda do |finding, timeline, kind = :jpeg2000|
       errors = []
-      host.record_media_headers({ kind: :jpeg2000, data: { errors: [finding] } }, 'p', errors, [], [], nil, nil, timeline)
+      host.record_media_headers({ kind: kind, data: { errors: [finding] } }, 'p', errors, [], [], nil, nil, timeline)
       errors.first
     end
     finding = { message: 'm', count: 3, first_codestream: 25, last_codestream: 240 }
     reel = { start: Rational(3600), entry: 24, duration: 120, rate: Rational(24), per_unit: 1 }
-    assert_equal 'p: jpeg2000: m (3 occurrences; first frame/codestream 25 at composition 01:00:00:00; last 240 outside EntryPoint/Duration)', line.call(finding, reel)
-    assert_equal 'p: jpeg2000: m (3 occurrences; first frame/codestream 25 outside EntryPoint/Duration; last 240 at composition 01:00:03:23)', line.call(finding, reel.merge(duration: 96, per_unit: 2))
-    assert_equal 'p: jpeg2000: m (3 occurrences; first frame/codestream 25; last 240)', line.call(finding, nil)
-    assert_equal 'p: jpeg2000: m (1 occurrences)', line.call({ message: 'm', count: 1 }, reel)
+    assert_equal 'p: jpeg2000: m (3x; first MXF codestream 25 at composition 01:00:00:00, last 240 outside EntryPoint/Duration)', line.call(finding, reel)
+    assert_equal 'p: jpeg2000: m (3x; first MXF codestream 25 outside EntryPoint/Duration, last 240 at composition 01:00:03:23)', line.call(finding, reel.merge(duration: 96, per_unit: 2))
+    assert_equal 'p: jpeg2000: m (3x; first MXF codestream 25, last 240)', line.call(finding, nil)
+    assert_equal 'p: jpeg2000: m (1x)', line.call({ message: 'm', count: 1 }, reel)
+    assert_equal 'p: jpeg2000: m; largest 110 bytes, 10 bytes over (1x; first MXF codestream 25 at composition 01:00:00:00)',
+      line.call({ message: 'm', count: 1, first_codestream: 25, last_codestream: 25, max_bytes: 110, limit_bytes: 100 }, reel)
+    assert_equal 'p: iab: m (2x; first MXF frame 25, last 26)', line.call({ message: 'm', count: 2, first_frame: 25, last_frame: 26 }, nil, :iab)
   end
 end
