@@ -18,7 +18,7 @@ module DcpInspect
 
 
       def find_assetmap_candidates( package_dir )
-        am_candidates = filesystem_walker.assetmap_candidates( package_dir )
+        am_candidates = filesystem_walker.assetmap_candidates(package_dir, follow_symlinks: options.follow_symlinks)
         report_filesystem_warnings
         am_candidates.each { |candidate| @logger.debug candidate }
         am_candidates
@@ -59,6 +59,9 @@ module DcpInspect
         @logger.info "Searching Assetmaps at #{ @package_dir }"
 
         am_candidates = find_assetmap_candidates( @package_dir )
+        if options.follow_symlinks
+          filesystem_walker.warnings.each { |warning| hints << "Filesystem traversal warning: #{warning}" }
+        end
         am_candidates_rejects = Array.new
         if am_candidates.empty?
           info << 'No Assetmap candidates found'
@@ -114,6 +117,7 @@ module DcpInspect
         # Process all Assetmaps
         @logger.debug "Found #{ amount( 'Assetmap', am_files ) }"
         dict = Array.new # list of dictionaries/hashes
+        asset_roots = {} # mapped path => physical directory of its declaring AssetMap
         unresolved_maps = []
         pkls = Array.new
         pkls_missing = Array.new
@@ -190,6 +194,7 @@ module DcpInspect
               else
                 # Assetmap dictionary
                 dict[ index ][ listed_id ] = Pathname( File.join( am_base, path ) ).cleanpath.to_s
+                asset_roots[dict[index][listed_id]] = mapping.directory
                 asset_file = package dict[ index ][ listed_id ]
                 inspection_run.asset(
                   listed_id,
@@ -818,6 +823,7 @@ module DcpInspect
                 cpl_titles[cpl_id] = title_node&.text.to_s
 
                 cpl_context = {
+                  :asset_roots => asset_roots,
                   :accounting => cpl_accounting,
                   :pkl_hashes => context[:pkl_hashes],
                   :pkl_asset_ids => context[:pkl_asset_ids],

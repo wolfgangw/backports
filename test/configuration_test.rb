@@ -20,6 +20,14 @@ class ConfigurationTest < Minitest::Test
     end
   end
 
+  def test_staged_directory_links_are_opt_in_on_both_engines
+    options = DcpInspect::CLI::Options
+    refute options.parse(['--as-asset-store']).follow_symlinks
+    configuration = DcpInspect::Configuration.new(follow_symlinks: true)
+    assert options.from_configuration(configuration).follow_symlinks
+    assert options.parse(configuration.cli_arguments).follow_symlinks
+  end
+
   def test_inspector_accepts_an_in_process_engine_boundary
     received = nil
     engine = Object.new

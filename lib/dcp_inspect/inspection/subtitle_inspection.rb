@@ -47,10 +47,10 @@ module DcpInspect
                     message: "Subtitle resource #{reference.inspect} (#{ids.join(', ')}) is mapped by the AssetMap but absent from CPL context PKL #{context[:pkl_id]}; players ingesting only that PKL may miss it. Availability is checked separately" }
                 end
               end
-              # A declared symlink must still resolve inside the selected package.
-              root = File.realpath(@package_dir)
+              # The subtitle's declaring AssetMap may live on a linked volume.
+              root = context[:resource_root] || File.realpath(@package_dir)
               real = File.realpath(candidate) if File.exist?(candidate)
-              candidate if real && (real == root || real.start_with?(root + File::SEPARATOR))
+              candidate if real && real.start_with?(File.join(root, ''))
             end
           end
           findings = inspection.findings + membership_findings

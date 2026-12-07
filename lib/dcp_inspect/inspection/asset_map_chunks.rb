@@ -4,7 +4,7 @@ module DcpInspect
   module Inspection
     # Resolve declarations relative to this particular AM, before any consumer opens an asset.
     class AssetMapChunks
-      attr_reader :declared_paths, :unresolved
+      attr_reader :directory, :declared_paths, :unresolved
 
       def initialize(root, directory, namespace, smpte, label, errors, hints)
         @directory = File.realpath(directory)

@@ -46,6 +46,36 @@ class FilesystemWalkerTest < Minitest::Test
     assert_equal :fd, DcpInspect::FilesystemWalker.new.backend
   end
 
+  def test_staged_links_are_distinct_discovery_roots_only
+    Dir.mktmpdir do |parent|
+      stage = File.join(parent, 'stage')
+      collection = File.join(parent, 'collection')
+      ov = File.join(collection, 'ov')
+      local = File.join(stage, 'local')
+      [ov, local].each do |package|
+        FileUtils.mkdir_p(package)
+        File.write(File.join(package, 'ASSETMAP'), '')
+      end
+      File.symlink(collection, File.join(stage, 'collection'))
+      File.symlink(collection, File.join(stage, 'duplicate'))
+      File.symlink(ov, File.join(stage, 'overlapping'))
+      File.symlink(local, File.join(stage, 'local-alias'))
+      File.symlink(stage, File.join(stage, 'self'))
+      File.symlink(parent, File.join(stage, 'ancestor'))
+      File.symlink('missing', File.join(stage, 'dangling'))
+      File.symlink('loop', File.join(stage, 'loop'))
+      File.symlink(stage, File.join(ov, 'back'))
+      File.symlink(ov, File.join(local, 'inside-package'))
+      File.symlink(File.join(ov, 'ASSETMAP'), File.join(stage, 'ASSETMAP.xml'))
+      walkers.each do |walker|
+        assert_equal ['local/ASSETMAP'], walker.assetmap_candidates(stage)
+        assert_equal ['collection/ov/ASSETMAP', 'local/ASSETMAP'], walker.assetmap_candidates(stage, follow_symlinks: true)
+        %w[ancestor dangling loop].each { |name| assert walker.warnings.any? { |w| w.include?(name) }, name }
+        assert_equal ['ASSETMAP'], walker.assetmap_candidates(local, follow_symlinks: true)
+      end
+    end
+  end
+
   def test_ruby_backend_rejects_a_missing_root
     walker = DcpInspect::FilesystemWalker.new(backend: :ruby)
 
@@ -68,6 +98,27 @@ class FilesystemWalkerTest < Minitest::Test
       refute_empty walker.warnings
     ensure
       FileUtils.chmod(0o700, unreadable) if unreadable && File.exist?(unreadable)
+    end
+  end
+
+  def test_inaccessible_staging_link_warns_without_hiding_other_packages
+    skip "permission behavior cannot be tested as root" if Process.uid.zero?
+
+    Dir.mktmpdir do |parent|
+      stage = File.join(parent, 'stage')
+      target = File.join(parent, 'unreadable')
+      Dir.mkdir(stage)
+      Dir.mkdir(target)
+      Dir.mkdir(File.join(stage, 'available'))
+      File.write(File.join(stage, 'available', 'ASSETMAP'), '')
+      File.symlink(target, File.join(stage, 'restricted'))
+      File.chmod(0, target)
+      walkers.each do |walker|
+        assert_equal ['available/ASSETMAP'], walker.assetmap_candidates(stage, follow_symlinks: true)
+        assert walker.warnings.any? { |warning| warning.include?('restricted') }
+      end
+    ensure
+      File.chmod(0o700, target) if target && File.exist?(target)
     end
   end
 

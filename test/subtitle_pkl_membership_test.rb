@@ -75,6 +75,49 @@ class SubtitlePklMembershipTest < Minitest::Test
     end
   end
 
+  def test_staged_vf_resolves_ov_tracks_but_keeps_subtitle_resources_in_the_vf
+    with_inspection_fixture do
+      vf = @directory
+      subtitle_package
+      write_package(assets: [[3, 'CPL.xml', 'text/xml;asdcpKind=CPL'], [6, 'subtitle.xml', 'text/xml;asdcpKind=Subtitle'], [7, 'line.png', 'image/png']])
+
+      Dir.mktmpdir do |parent|
+        ov = File.join(parent, 'picture-and-sound')
+        stage = File.join(parent, 'stage')
+        Dir.mkdir(ov)
+        Dir.mkdir(stage)
+        %w[picture.mxf sound.mxf].each { |file| FileUtils.mv(File.join(vf, file), ov) }
+        FileUtils.cp(File.join(vf, 'line.png'), File.join(ov, 'other.png'))
+        @directory = ov
+        write_package(assets: [[4, 'picture.mxf', 'application/x-smpte-mxf;asdcpKind=Picture'],
+          [5, 'sound.mxf', 'application/x-smpte-mxf;asdcpKind=Sound'], [9, 'other.png', 'image/png']])
+        %w[ASSETMAP PKL.xml].each do |file|
+          path = File.join(ov, file)
+          File.write(path, File.read(path).gsub(fixture_uuid(1), fixture_uuid(21)).gsub(fixture_uuid(2), fixture_uuid(22)))
+        end
+        File.symlink(ov, File.join(stage, 'OV'))
+        File.symlink(vf, File.join(stage, 'VF'))
+        @directory = stage
+        assert_empty inspect_fixture('--as-asset-store')[:am_files]
+        result = inspect_fixture('--symlinks', '--as-asset-store', hashes: true)
+        assert_equal %w[OV/ASSETMAP VF/ASSETMAP], result[:am_files]
+        assert_empty result[:errors]
+        assert result[:inspection_run].compositions.values.first.reels.first.assets.all?(&:resolved)
+        assert_equal 100, subtitle_check(result).details[:summary][:resources].first[:width]
+
+        xml = File.join(vf, 'subtitle.xml')
+        File.write(xml, File.read(xml).sub('line.png', '../OV/other.png'))
+        findings = subtitle_check(inspect_fixture('--symlinks', '--as-asset-store')).details[:findings]
+        assert findings.any? { |f| f[:code] == 'timed-text.resource.missing' }
+
+        File.unlink(File.join(vf, 'line.png'))
+        File.symlink(File.join(ov, 'other.png'), File.join(vf, 'line.png'))
+        result = inspect_fixture('--symlinks', '--as-asset-store')
+        assert result[:errors].any? { |message| message.include?('Path leaves the AssetMap directory: "line.png"') }
+      end
+    end
+  end
+
   def test_font_membership_and_unmapped_paths_are_independent_of_resource_type
     with_inspection_fixture do
       # Bad font bytes intentionally prove that membership does not bypass the

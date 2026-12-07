@@ -2075,6 +2075,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
                 cpl_referenced_assets_types << MStr::AssetTypeInterop
 
                 subtitle_result = inspect_subtitle_document(xml, asset_file, dict, {
+                  resource_root: context.dig(:asset_roots, dict[asset_id]),
                   document_id: asset_id, reel: reel_no, kind: asset.node_name,
                   edit_rate: edit_rate, intrinsic: intrinsic_duration,
                   entry_point: entry_point, duration: duration,

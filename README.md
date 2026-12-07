@@ -314,6 +314,15 @@ symlink supplied as the discovery root, and do not follow symlinks encountered
 inside that tree. Output is NUL-delimited when using `fd`, so unusual but valid
 filenames remain intact.
 
+To check an OV and VF stored on different volumes, put directory links to them
+in a staging directory and run `dcp_inspect --symlinks --as-asset-store /path/to/staging`.
+`--symlinks` treats immediate directory links in that staging directory as
+additional discovery roots. Each target is scanned once, including packages
+in ordinary subdirectories. Deeper links are skipped. When the input directory
+itself contains an AssetMap candidate, its links are treated as package contents.
+AssetMap paths and Interop subtitle resources must resolve within their owning
+package. The asset-store option combines the discovered packages by asset UUID.
+
 Only files named exactly `ASSETMAP` or `ASSETMAP.xml`, with that capitalization,
 are AssetMap candidates. Other case variants, suffixes, backups, and partial
 matches are never considered.
