@@ -53,6 +53,13 @@ to IntrinsicDuration minus EntryPoint. Large durations remain reportable without
 overflowing timecode formatting. MPEG2 does not require JPEG2000 decomposition
 metadata.
 
+For filesystem DCPs, the inspector checks one volume and one chunk per asset
+under SMPTE ST 429-9:2014 and the MPEG Interop Package Constraints. It checks
+chunk paths, volume indices, offsets and lengths before inspecting the mapped
+files. A multi-chunk asset receives a legacy segmentation Hint. When the mapping
+cannot identify the complete file, its size, hash and content remain unchecked.
+A conflicting Length on an otherwise resolved asset still permits PKL hash verification.
+
 Picture-rate findings distinguish JPEG2000 cinema delivery from legacy Interop
 MPEG2 (24 or 24000/1001 fps). Fractional JPEG2000 video rates are reported as
 cinema-delivery compatibility errors, even when CPL and MXF metadata agree.
@@ -180,6 +187,11 @@ MXF descriptor checks and IAB/Atmos inspection still run. The Ruby API accepts
 `j2k_headers: false`. By default, JPEG2000 inspection walks every plaintext codestream's headers and tile-part
 boundaries, checking cinema profile fields, dimensions, component precision,
 coding parameters, progression, and tile-part lengths against the MXF metadata.
+The scanner compares wavelet decomposition levels across codestreams, stereo eyes,
+and reels. It compares the COD value with MXF CodingStyleDefault when that optional
+property is present. Component coding-style overrides must agree with COD on the
+level count. For SMPTE-labelled pictures it applies ST 429-2:2023 §10.3.3
+(5 levels for 2K, 6 for 4K). Interop uses the cinema-profile ranges.
 For ordinary cinema profiles the scanner checks the whole codestream against 250 Mbit/s and each 2K
 component tile part (including its header) against 200 Mbit/s, converted to
 whole bytes at the codestream rate. For 4K the component cap applies to the
@@ -368,7 +380,7 @@ in backports to keep up-to-date.
 - JPEG2000 compressed-packet validation and deeper coding/profile checks
 - Decryption-key support for encrypted timed text; additional subtitle schema editions
 - IAB rendering/loudness and additional programme channel mappings
-- Assetmap options chunks, offsets, volume indices
+- Reassembly of legacy segmented or multi-volume deliveries
 
 # Thank you
 

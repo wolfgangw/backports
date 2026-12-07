@@ -93,11 +93,33 @@ module DcpInspect
           errors << 'SIZ dimensions differ from MXF picture descriptor' unless width == Timing.units(descriptor['StoredWidth']) && height == Timing.units(descriptor['StoredHeight'])
         end
         levels = cod.getbyte(5)
+        # T.800 Table A.46 and DCI DCSS 4.3.3: every component of every image of a
+        # distribution has the same number of wavelet transform levels. The
+        # descriptor values are compared across the reels of a composition.
+        if descriptor.key?('DecompositionLevels') && Timing.units(descriptor['DecompositionLevels']) != levels
+          errors << "MXF JPEG2000 descriptor DecompositionLevels=#{descriptor['DecompositionLevels'].inspect} differs from essence COD levels=#{levels}"
+        end
         errors << 'COD must declare one quality layer' unless u16(cod, 2) == 1
         errors << 'COD requires 32x32 codeblocks with zero coding-style flags' unless cod.byteslice(6, 3).bytes == [3, 3, 0]
         errors << 'COD declares invalid cinema coding parameters/precincts' unless
           levels.between?(four_k ? 1 : 0, four_k ? 6 : 5) && [0, 1].include?(cod.getbyte(4)) && [0, 1].include?(cod.getbyte(9)) &&
           cod.getbyte(0) & 1 == 1 && cod.getbyte(0) & ~7 == 0 && cod.byteslice(10..).bytes == [0x77] + [0x88] * levels
+        # SMPTE ST 429-2:2023 10.3.3 (10.2.2 in :2011 to :2020): 5 wavelet transform
+        # levels for 2K and 6 for 4K picture essence. Interop keeps the range above.
+        if descriptor['Label Set Type'] == 'SMPTE' && levels != (four_k ? 6 : 5)
+          errors << "SMPTE ST 429-2:2023 §10.3.3 requires #{four_k ? '6 decomposition levels for 4K' : '5 decomposition levels for 2K'}; found #{levels}"
+        end
+        # In a three-component cinema stream, Ccoc occupies one byte, followed
+        # by Scoc and the component's decomposition level count.
+        if components == 3
+          segments[0xff53].each do |coc|
+            if coc.bytesize < 7 || coc.getbyte(0) >= components
+              errors << 'Invalid cinema COC component index or segment length'
+            elsif coc.getbyte(2) != levels
+              errors << "JPEG2000 COC component #{coc.getbyte(0)} declares #{coc.getbyte(2)} decomposition levels; COD declares #{levels}"
+            end
+          end
+        end
         errors << 'QCD guard bits do not match cinema resolution' unless qcd.getbyte(0) >> 5 == (four_k ? 2 : 1)
         ordered_parts = tiles.size == expected_parts && tiles.each_with_index.all? { |tile, index| tile[:tile].zero? && tile[:part] == index && [0, expected_parts].include?(tile[:parts]) }
         errors << "Cinema requires #{expected_parts} ordered tile parts" unless ordered_parts
@@ -205,7 +227,7 @@ module DcpInspect
       end
 
       def inspect_track(path, descriptor = {})
-        result = { codestreams: 0, checked: 0, errors: [], unchecked_size_limits: [], unchecked_overrides: [], first_header: nil,
+        result = { codestreams: 0, checked: 0, observed_decomposition_levels: [], errors: [], unchecked_size_limits: [], unchecked_overrides: [], first_header: nil,
           descriptor_fields_checked: SIZ_FIELDS.select { |field| descriptor.key?(field) },
           unchecked_descriptor_fields: SIZ_FIELDS.reject { |field| descriptor.key?(field) },
           scope: 'Plaintext JPEG2000 headers and tile-part boundaries; compressed packets/pixels unchecked' }
@@ -226,6 +248,12 @@ module DcpInspect
             header = inspect_frame(io, offset, length, descriptor)
             result[:checked] += 1
             result[:first_header] ||= header.reject { |k, _| k == :errors }
+            levels = header[:decomposition_levels]
+            observed = result[:observed_decomposition_levels]
+            observed << levels unless observed.include?(levels)
+            if levels != observed.first
+              record.call("JPEG2000 COD decomposition levels #{levels} differ from first observed value #{observed.first}")
+            end
             check_sizes(header, length, descriptor, rate, result[:unchecked_size_limits], record)
             header[:errors].each { |message| record.call(message) }
             result[:unchecked_overrides] |= header[:unchecked_overrides]

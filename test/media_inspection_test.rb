@@ -33,6 +33,24 @@ class MediaInspectionTest < Minitest::Test
     end
   end
 
+  def test_reels_are_compared_from_essence_without_optional_mxf_coding_style
+    with_inspection_fixture do
+      picture_track
+      @metadata['picture.mxf'].delete('DecompositionLevels')
+      @metadata['other.mxf'] = @metadata['picture.mxf'].merge('AssetUUID' => fixture_uuid(6))
+      packet = klv(Mxf::J2K + "\x01".b, jpeg2000(levels: 4))
+      File.binwrite(File.join(@directory, 'other.mxf'), mxf(*Array.new(240, packet)))
+      write_cpl(reels: [4, 6].map { |id| reference('MainPicture', id) + reference('MainSound', 5) })
+      write_package(assets: [[3, 'CPL.xml', 'text/xml;asdcpKind=CPL'], [5, 'sound.mxf', 'application/x-smpte-mxf;asdcpKind=Sound'],
+        [4, 'picture.mxf', 'application/x-smpte-mxf;asdcpKind=Picture'], [6, 'other.mxf', 'application/x-smpte-mxf;asdcpKind=Picture']])
+      result = inspect_fixture
+      assert result[:errors].any? { |s| s.include?('Reel 1: 5 (observed), Reel 2: 4 (observed)') }
+      skipped = inspect_fixture('--nj')
+      assert_empty skipped[:errors]
+      assert skipped[:hints].any? { |s| s.include?('decomposition levels unavailable') }
+    end
+  end
+
   def test_j2k_opt_out_bypasses_the_codestream_scanner
     with_inspection_fixture do
       picture_track(bad: true)

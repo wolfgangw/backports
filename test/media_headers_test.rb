@@ -176,6 +176,25 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
+  def test_level_change_without_mxf_declaration_in_second_stereo_eye
+    with_track(Mxf::J2K, [jpeg2000, jpeg2000(levels: 4)]) do |path|
+      result = J2k.inspect_track(path, 'EssenceType' => 'Stereoscopic pictures', 'ContainerDuration' => '1')
+      assert_equal [5, 4], result[:observed_decomposition_levels]
+      assert_equal 1, result[:errors].size
+      assert_equal [1, 2, 2], result[:errors].first.values_at(:count, :first_codestream, :last_codestream)
+    end
+  end
+
+  def test_cod_decomposition_levels_are_compared_to_descriptor
+    bytes = jpeg2000
+    assert_empty J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size, { 'DecompositionLevels' => '5' })[:errors]
+    with_track(Mxf::J2K, [bytes, bytes]) do |path|
+      errors = J2k.inspect_track(path, 'DecompositionLevels' => '6')[:errors]
+      assert_equal ['MXF JPEG2000 descriptor DecompositionLevels="6" differs from essence COD levels=5'], errors.map { |finding| finding[:message] }
+      assert_equal [2, 1, 2], errors.first.values_at(:count, :first_codestream, :last_codestream)
+    end
+  end
+
   def test_jpeg2000_reports_style_and_profile_with_frame_evidence
     with_track(Mxf::J2K, [jpeg2000, jpeg2000(block_style: 1, profile: 2)]) do |path|
       result = J2k.inspect_track(path, { 'ContainerDuration' => '2' })
@@ -183,6 +202,29 @@ class MediaHeadersTest < Minitest::Test
       assert_equal 2, result[:errors].size
       assert result[:errors].all? { |error| error[:first_codestream] == 2 }
     end
+  end
+
+  def test_component_override_must_use_the_same_level_count_as_cod
+    bytes = jpeg2000
+    position = bytes.index([0xff5c].pack('n'))
+    [4, 5].each do |levels|
+      coc = [1, 1, levels, 3, 3, 0, 0, 0x77, *([0x88] * levels)].pack('C*')
+      frame = bytes.dup.insert(position, [0xff53, coc.bytesize + 2].pack('nn') + coc)
+      findings = J2k.inspect_frame(StringIO.new(frame), 0, frame.bytesize)[:errors]
+      expected = levels == 5 ? [] : ['JPEG2000 COC component 1 declares 4 decomposition levels; COD declares 5']
+      assert_equal expected, findings
+    end
+  end
+
+  def test_smpte_requires_5_levels_for_2k_and_6_for_4k
+    smpte = { 'Label Set Type' => 'SMPTE' }
+    check = ->(bytes, descriptor) { J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size, descriptor)[:errors] }
+    four_k = { width: 4096, height: 2160, profile: 4, payloads: Array.new(6, 'x') }
+    assert_empty check.call(jpeg2000, smpte)
+    assert_empty check.call(jpeg2000(levels: 6, **four_k), smpte)
+    assert_equal ['SMPTE ST 429-2:2023 §10.3.3 requires 5 decomposition levels for 2K; found 4'], check.call(jpeg2000(levels: 4), smpte)
+    assert_equal ['SMPTE ST 429-2:2023 §10.3.3 requires 6 decomposition levels for 4K; found 5'], check.call(jpeg2000(**four_k), smpte)
+    assert_empty check.call(jpeg2000(levels: 4), { 'Label Set Type' => 'MXF Interop' })
   end
 
   def test_klv_damage_stops_at_declared_boundary_without_resynchronizing
