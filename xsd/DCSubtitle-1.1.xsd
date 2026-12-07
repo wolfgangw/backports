@@ -26,7 +26,7 @@
       <xs:element name="Font" type="FontType" minOccurs="0" maxOccurs="unbounded"/>
       <xs:element name="Subtitle" type="SubtitleType" minOccurs="0" maxOccurs="unbounded"/>
     </xs:sequence>
-    <xs:attribute name="Version" type="xs:string" use="required"/>
+    <xs:attribute name="Version" type="xs:string" use="required" fixed="1.1"/>
   </xs:complexType>
 
   <!-- Subtitle (2.9) -->
