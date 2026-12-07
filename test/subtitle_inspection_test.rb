@@ -118,4 +118,92 @@ class SubtitleInspectionTest < Minitest::Test
       assert composition.checks.any? { |check| check.kind == :subtitles && check.status == :ok }
     end
   end
+
+  def interop_schema_findings(body, version: '1.1', time_out: '00:00:02:000')
+    xml = Nokogiri::XML(<<~XML)
+      <DCSubtitle#{%( Version="#{version}") if version}>
+        <SubtitleID> #{fixture_uuid(6)} </SubtitleID><MovieTitle>Schema test</MovieTitle>
+        <ReelNumber>1</ReelNumber><Language>English</Language>
+        <LoadFont Id="theFont" URI="font.ttf">  </LoadFont>
+        <Font Id="theFont" Color="ffffffff" EffectColor="FF000000" Size="42">
+          <Subtitle SpotNumber="1" TimeIn="00:00:01:000" TimeOut="#{time_out}" FadeUpTime="20">#{body}</Subtitle>
+        </Font>
+      </DCSubtitle>
+    XML
+    result = runtime(schema: true).inspect_subtitle_document(xml, File.join(@directory, 'subtitle.xml'), {}, {})
+    result[:findings].select { |finding| finding[:code].start_with?('timed-text.schema.') }
+  end
+
+  def test_interop_schema_accepts_cinecanvas_forms_and_rejects_smpte_spelling
+    with_inspection_fixture do
+      assert_empty interop_schema_findings('<Text HAlign="center" VAlign="bottom" VPosition="20.00">a<Space Size="2.5em"/><Ruby><Rb>b</Rb><Rt Size="0.5em" Position="before" Offset="0.5em" Spacing="0em">c</Rt></Ruby><Rotate Direction="right">d</Rotate></Text>')
+      findings = interop_schema_findings('<Text Halign="center">a</Text>')
+      assert findings.any? { |f| f[:code] == 'timed-text.schema.invalid' && f[:message].include?('Halign') }, findings.inspect
+    end
+  end
+
+  def test_interop_schema_leaves_tick_and_em_ranges_to_the_inspector
+    with_inspection_fixture do
+      assert_empty interop_schema_findings('<Text>a<Space Size="-0.5em"/></Text>', time_out: '00:00:02:250')
+      findings = interop_schema_findings('<Text>a<Space Size="-0.5"/></Text>', time_out: '00:61:02:000')
+      %w[Size TimeOut].each do |name|
+        assert findings.any? { |f| f[:code] == 'timed-text.schema.invalid' && f[:message].include?(name) }, findings.inspect
+      end
+    end
+  end
+
+  def test_interop_schema_follows_dcsubtitle_version
+    with_inspection_fixture do
+      ruby = '<Text>a<Ruby><Rb>b</Rb><Rt>c</Rt></Ruby></Text>'
+      assert_empty interop_schema_findings(ruby, version: '1.1')
+      ['1.0', nil].each do |version|
+        findings = interop_schema_findings(ruby, version: version)
+        assert findings.any? { |f| f[:code] == 'timed-text.schema.invalid' && f[:message].include?('Ruby') }, findings.inspect
+      end
+      assert_empty interop_schema_findings('<Text>a</Text>', version: '1.0')
+      missing = interop_schema_findings('<Text>a</Text>', version: nil)
+      assert_equal [['timed-text.schema.version-missing', :hint]], missing.map { |f| f.values_at(:code, :severity) }
+      unknown = interop_schema_findings('<Text>a</Text>', version: '2.0')
+      assert_equal [['timed-text.schema.unchecked', :hint]], unknown.map { |f| f.values_at(:code, :severity) }
+    end
+  end
+
+  def test_unknown_interop_version_keeps_shared_schema_findings
+    with_inspection_fixture do
+      xml = Nokogiri::XML(<<~XML)
+        <DCSubtitle Version="2.0">
+          <SubtitleID>#{fixture_uuid(6)}</SubtitleID>
+          <ReelNumber>1</ReelNumber><Language>English</Language>
+          <Subtitle TimeIn="00:00:01.5" TimeOut="00:00:03.5">
+            <Text><Ruby><Rb>b</Rb><Rt>c</Rt></Ruby></Text>
+          </Subtitle>
+        </DCSubtitle>
+      XML
+      path = File.join(@directory, 'subtitle.xml')
+      runner = runtime(schema: true)
+      inspect = ->(instance) { instance.inspect_subtitle_document(xml, path, {}, {})[:findings] }
+      findings = inspect.call(runner)
+      assert_equal 1, findings.count { |f| f[:code] == 'timed-text.version.invalid' && f[:severity] == :error }
+      assert_equal 1, findings.count { |f| f[:code] == 'timed-text.schema.unchecked' && f[:severity] == :hint }
+      errors = findings.select { |f| f[:code] == 'timed-text.schema.invalid' }
+      assert_equal 1, errors.size
+      assert_match(/MovieTitle/, errors.first[:message])
+      assert_equal 3, errors.first[:line]
+
+      # After the sequence error is fixed, both schemas can reach Subtitle.
+      xml.at_xpath('//ReelNumber').add_previous_sibling('<MovieTitle>Test</MovieTitle>')
+      errors = inspect.call(runner).select { |f| f[:code] == 'timed-text.schema.invalid' }
+      assert_equal 1, errors.size
+      assert_match(/SpotNumber/, errors.first[:message])
+      assert_equal '2.0', xml.root['Version']
+      valid, messages = runner.schema_validate_xml(xml, path)
+      refute valid
+      assert messages.any? { |message| message.include?('SpotNumber') }
+      refute messages.any? { |message| message.include?('no namespace') }
+
+      skipped = inspect.call(runtime(schema: false))
+      assert skipped.any? { |f| f[:code] == 'timed-text.version.invalid' }
+      refute skipped.any? { |f| f[:code].start_with?('timed-text.schema.') }
+    end
+  end
 end

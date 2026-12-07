@@ -60,4 +60,23 @@ class SchemaStoreTest < Minitest::Test
       assert_nil ENV["XML_CATALOG_FILES"]
     end
   end
+
+  def test_interop_schemas_enforce_their_own_version_when_used_directly
+    store = DcpInspect::XML::SchemaStore.new
+    xml = Nokogiri::XML(<<~XML)
+      <DCSubtitle>
+        <SubtitleID>00000000-0000-4000-8000-000000000001</SubtitleID><MovieTitle>Test</MovieTitle>
+        <ReelNumber>1</ReelNumber><Language>English</Language>
+      </DCSubtitle>
+    XML
+    %w[1.0 1.1].each do |edition|
+      schema = store.schema("DCSubtitle-#{edition}.xsd")
+      xml.root.remove_attribute('Version')
+      assert_equal edition == '1.0', schema.valid?(xml), "missing Version against #{edition}"
+      %w[1.0 1.1 2.0].each do |declared|
+        xml.root['Version'] = declared
+        assert_equal edition == declared, schema.valid?(xml), "Version #{declared} against #{edition}"
+      end
+    end
+  end
 end

@@ -139,6 +139,11 @@ rate, and resource declarations. The inspector selects the ST 428-7 schema for t
 2007, 2010, or 2014 DCST namespace unless `--no-schema` is selected; other namespaces get an explicit
 schema-unchecked hint alongside semantic/resource checks.
 
+For Interop DCSubtitle, the declared Version selects the CineCanvas 1.0 or 1.1
+schema. A missing Version selects 1.0 and produces a Hint. An unknown Version
+produces an Error. With schema checks enabled, the inspector also reports that
+the edition is unchecked and retains matching diagnostics from both known schemas.
+
 Standalone Interop PNG/font resources are resolved through the AssetMap and
 checked even when absent from the current CPL context's PKL. Missing PKL
 membership gets an ingest-compatibility hint naming the resource and PKL;
