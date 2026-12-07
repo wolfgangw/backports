@@ -275,15 +275,14 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
-  def test_component_override_must_use_the_same_level_count_as_cod
-    bytes = jpeg2000
-    position = bytes.index([0xff5c].pack('n'))
-    [4, 5].each do |levels|
-      coc = [1, 1, levels, 3, 3, 0, 0, 0x77, *([0x88] * levels)].pack('C*')
-      frame = bytes.dup.insert(position, [0xff53, coc.bytesize + 2].pack('nn') + coc)
-      findings = J2k.inspect_frame(StringIO.new(frame), 0, frame.bytesize)[:errors]
-      expected = levels == 5 ? [] : ['JPEG2000 COC component 1 declares 4 decomposition levels; COD declares 5']
-      assert_equal expected, findings
+  def test_component_override_checks_level_count_and_wavelet_transform_independently
+    level_error = 'JPEG2000 COC component 1 declares 4 decomposition levels; COD declares 5'
+    filter_error = 'JPEG2000 COC component 1 must declare the 9-7 irreversible wavelet transform; found 1'
+    { [5, 0] => [], [4, 0] => [level_error], [5, 1] => [filter_error],
+      [4, 1] => [level_error, filter_error] }.each do |(levels, transform), expected|
+      coc = [1, 1, levels, 3, 3, 0, transform, 0x77, *([0x88] * levels)].pack('C*')
+      frame = insert_main_marker([0xff53, coc.bytesize + 2].pack('nn') + coc)
+      assert_equal expected, inspect_j2k_frame(frame)[:errors]
     end
   end
 

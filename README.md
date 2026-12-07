@@ -190,7 +190,8 @@ coding parameters, progression, and tile-part lengths against the MXF metadata.
 The scanner compares wavelet decomposition levels across codestreams, stereo eyes,
 and reels. It compares the COD value with MXF CodingStyleDefault when that optional
 property is present. Component coding-style overrides must agree with COD on the
-level count. For SMPTE-labelled pictures it applies ST 429-2:2023 §10.3.3
+level count. The scanner checks that COD and each COC component override specify
+the 9-7 irreversible wavelet filter. For SMPTE-labelled pictures it applies ST 429-2:2023 §10.3.3
 (5 levels for 2K, 6 for 4K). Interop uses the cinema-profile ranges.
 For ordinary cinema profiles the scanner checks the whole codestream against 250 Mbit/s and each 2K
 component tile part (including its header) against 200 Mbit/s, converted to

@@ -147,8 +147,7 @@ module DcpInspect
           errors << "MXF JPEG2000 descriptor DecompositionLevels=#{descriptor['DecompositionLevels'].inspect} differs from essence COD levels=#{levels}"
         end
         errors << 'COD must declare one quality layer' unless u16(cod, 2) == 1
-        # T.800 Table A.46 lists the 5-3 filter too, but its footnote 1 says DCPs
-        # conform to 9-7, and DCI DCSS 4.3.2 only requires decoders to implement 9/7.
+        # T.800 (2019), Table A.46 and footnote 1: DCPs use the 9-7 filter in COD and COC.
         errors << 'COD must declare the 9-7 irreversible wavelet transform' unless cod.getbyte(9).zero?
         errors << 'COD requires 32x32 codeblocks with zero coding-style flags' unless cod.byteslice(6, 3).bytes == [3, 3, 0]
         errors << 'COD declares invalid cinema coding parameters/precincts' unless
@@ -165,8 +164,13 @@ module DcpInspect
           segments[0xff53].each do |coc|
             if coc.bytesize < 7 || coc.getbyte(0) >= components
               errors << 'Invalid cinema COC component index or segment length'
-            elsif coc.getbyte(2) != levels
+              next
+            end
+            if coc.getbyte(2) != levels
               errors << "JPEG2000 COC component #{coc.getbyte(0)} declares #{coc.getbyte(2)} decomposition levels; COD declares #{levels}"
+            end
+            unless coc.getbyte(6).zero?
+              errors << "JPEG2000 COC component #{coc.getbyte(0)} must declare the 9-7 irreversible wavelet transform; found #{coc.getbyte(6)}"
             end
           end
         end
