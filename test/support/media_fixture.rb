@@ -9,10 +9,10 @@ module MediaFixture
     klv(partition, ''.b) + packets.join
   end
 
-  def jpeg2000(width: 1998, height: 1080, block_style: 0, profile: 3, levels: 5, payloads: %w[x x x],
+  def jpeg2000(width: 1998, height: 1080, block_style: 0, transform: 0, profile: 3, levels: 5, payloads: %w[x x x],
                components: 3, progression: 4, include_poc: profile == 4, tile_header: '')
     siz = [profile].pack('n') + [width, height, 0, 0, width, height, 0, 0].pack('N8') + [components].pack('n') + [11, 1, 1].pack('C*') * components
-    cod = [1, progression, 0, 1, 1, levels, 3, 3, block_style, 0, 0x77, *([0x88] * levels)].pack('C*')
+    cod = [1, progression, 0, 1, 1, levels, 3, 3, block_style, transform, 0x77, *([0x88] * levels)].pack('C*')
     segment = ->(marker, data) { [marker, data.bytesize + 2].pack('nn') + data }
     spans = payloads.map { |data| 14 + tile_header.bytesize + data.bytesize }
     tile = ->(i) { segment.call(0xff90, [0, spans[i], i, spans.size].pack('nNCC')) + tile_header + [0xff93].pack('n') + payloads[i] }

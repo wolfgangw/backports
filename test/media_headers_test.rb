@@ -275,15 +275,14 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
-  def test_component_override_must_use_the_same_level_count_as_cod
-    bytes = jpeg2000
-    position = bytes.index([0xff5c].pack('n'))
-    [4, 5].each do |levels|
-      coc = [1, 1, levels, 3, 3, 0, 0, 0x77, *([0x88] * levels)].pack('C*')
-      frame = bytes.dup.insert(position, [0xff53, coc.bytesize + 2].pack('nn') + coc)
-      findings = J2k.inspect_frame(StringIO.new(frame), 0, frame.bytesize)[:errors]
-      expected = levels == 5 ? [] : ['JPEG2000 COC component 1 declares 4 decomposition levels; COD declares 5']
-      assert_equal expected, findings
+  def test_component_override_checks_level_count_and_wavelet_transform_independently
+    level_error = 'JPEG2000 COC component 1 declares 4 decomposition levels; COD declares 5'
+    filter_error = 'JPEG2000 COC component 1 must declare the 9-7 irreversible wavelet transform; found 1'
+    { [5, 0] => [], [4, 0] => [level_error], [5, 1] => [filter_error],
+      [4, 1] => [level_error, filter_error] }.each do |(levels, transform), expected|
+      coc = [1, 1, levels, 3, 3, 0, transform, 0x77, *([0x88] * levels)].pack('C*')
+      frame = insert_main_marker([0xff53, coc.bytesize + 2].pack('nn') + coc)
+      assert_equal expected, inspect_j2k_frame(frame)[:errors]
     end
   end
 
@@ -296,6 +295,11 @@ class MediaHeadersTest < Minitest::Test
     assert_equal ['SMPTE ST 429-2:2023 §10.3.3 requires 5 decomposition levels for 2K; found 4'], check.call(jpeg2000(levels: 4), smpte)
     assert_equal ['SMPTE ST 429-2:2023 §10.3.3 requires 6 decomposition levels for 4K; found 5'], check.call(jpeg2000(**four_k), smpte)
     assert_empty check.call(jpeg2000(levels: 4), { 'Label Set Type' => 'MXF Interop' })
+  end
+
+  def test_jpeg2000_5_3_reversible_transform_is_rejected
+    bytes = jpeg2000(transform: 1)
+    assert_equal ['COD must declare the 9-7 irreversible wavelet transform'], J2k.inspect_frame(StringIO.new(bytes), 0, bytes.size)[:errors]
   end
 
   def test_klv_damage_stops_at_declared_boundary_without_resynchronizing

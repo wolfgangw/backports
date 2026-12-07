@@ -147,9 +147,11 @@ module DcpInspect
           errors << "MXF JPEG2000 descriptor DecompositionLevels=#{descriptor['DecompositionLevels'].inspect} differs from essence COD levels=#{levels}"
         end
         errors << 'COD must declare one quality layer' unless u16(cod, 2) == 1
+        # T.800 (2019), Table A.46 and footnote 1: DCPs use the 9-7 filter in COD and COC.
+        errors << 'COD must declare the 9-7 irreversible wavelet transform' unless cod.getbyte(9).zero?
         errors << 'COD requires 32x32 codeblocks with zero coding-style flags' unless cod.byteslice(6, 3).bytes == [3, 3, 0]
         errors << 'COD declares invalid cinema coding parameters/precincts' unless
-          levels.between?(four_k ? 1 : 0, four_k ? 6 : 5) && [0, 1].include?(cod.getbyte(4)) && [0, 1].include?(cod.getbyte(9)) &&
+          levels.between?(four_k ? 1 : 0, four_k ? 6 : 5) && [0, 1].include?(cod.getbyte(4)) &&
           cod.getbyte(0) & 1 == 1 && cod.getbyte(0) & ~7 == 0 && cod.byteslice(10..).bytes == [0x77] + [0x88] * levels
         # SMPTE ST 429-2:2023 10.3.3 (10.2.2 in :2011 to :2020): 5 wavelet transform
         # levels for 2K and 6 for 4K picture essence. Interop keeps the range above.
@@ -162,8 +164,13 @@ module DcpInspect
           segments[0xff53].each do |coc|
             if coc.bytesize < 7 || coc.getbyte(0) >= components
               errors << 'Invalid cinema COC component index or segment length'
-            elsif coc.getbyte(2) != levels
+              next
+            end
+            if coc.getbyte(2) != levels
               errors << "JPEG2000 COC component #{coc.getbyte(0)} declares #{coc.getbyte(2)} decomposition levels; COD declares #{levels}"
+            end
+            unless coc.getbyte(6).zero?
+              errors << "JPEG2000 COC component #{coc.getbyte(0)} must declare the 9-7 irreversible wavelet transform; found #{coc.getbyte(6)}"
             end
           end
         end
