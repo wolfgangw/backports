@@ -42,6 +42,21 @@ class DocumentReaderTest < Minitest::Test
     end
   end
 
+  def test_reads_utf16_dcsubtitle_with_and_without_byte_order_mark
+    [Encoding::UTF_16LE, Encoding::UTF_16BE].product(["\uFEFF", ""]).each do |encoding, mark|
+      xml = %(#{mark}<?xml version="1.0" encoding="UTF-16"?>\n<DCSubtitle><SubtitleID>subtitle-id</SubtitleID><Text>Hällo</Text></DCSubtitle>)
+      Tempfile.create("dcp-utf16") do |file|
+        file.binmode
+        file.write(xml.encode(encoding))
+        file.flush
+        document, errors, failed = reader.read_type("DCSubtitle", file.path, [], false)
+        assert document, "#{encoding} #{mark.inspect}: #{errors.inspect}"
+        refute failed
+        assert_equal "Hällo", document.at_xpath("//Text").text
+      end
+    end
+  end
+
   private
 
   def reader
