@@ -7,7 +7,7 @@ class SubtitlePklMembershipTest < Minitest::Test
 
   def subtitle_package
     File.binwrite(File.join(@directory, 'line.png'), "\x89PNG\r\n\x1a\n".b + [13].pack('N') + 'IHDR' + [100, 30].pack('NN'))
-    File.write(File.join(@directory, 'subtitle.xml'), "<DCSubtitle><SubtitleID>#{fixture_uuid(6)}</SubtitleID><ReelNumber>1</ReelNumber><Language>en</Language><Subtitle SpotNumber='1' TimeIn='00:00:01:000' TimeOut='00:00:02:000'><Image>line.png</Image></Subtitle></DCSubtitle>")
+    File.write(File.join(@directory, 'subtitle.xml'), "#{XML_PROLOG}<DCSubtitle><SubtitleID>#{fixture_uuid(6)}</SubtitleID><ReelNumber>1</ReelNumber><Language>en</Language><Subtitle SpotNumber='1' TimeIn='00:00:01:000' TimeOut='00:00:02:000'><Image>line.png</Image></Subtitle></DCSubtitle>")
     write_cpl(reels: [reference('MainPicture', 4) + reference('MainSound', 5) + reference('MainSubtitle', 6)])
     write_package(assets: [[3, 'CPL.xml', 'text/xml;asdcpKind=CPL'], [4, 'picture.mxf', 'application/x-smpte-mxf;asdcpKind=Picture'],
       [5, 'sound.mxf', 'application/x-smpte-mxf;asdcpKind=Sound'], [6, 'subtitle.xml', 'text/xml;asdcpKind=Subtitle'], [7, 'line.png', 'image/png']])
@@ -64,7 +64,7 @@ class SubtitlePklMembershipTest < Minitest::Test
     with_inspection_fixture do
       subtitle_package
       asset = remove_png_from_pkl
-      File.write(File.join(@directory, 'other.xml'), "<PackingList xmlns='#{V::Interop_pkl}'><Id>urn:uuid:#{fixture_uuid(8)}</Id><AssetList>#{asset.to_xml}</AssetList></PackingList>")
+      File.write(File.join(@directory, 'other.xml'), "#{XML_PROLOG}<PackingList xmlns='#{V::Interop_pkl}'><Id>urn:uuid:#{fixture_uuid(8)}</Id><AssetList>#{asset.to_xml}</AssetList></PackingList>")
       path = File.join(@directory, 'ASSETMAP')
       File.write(path, File.read(path).sub('</AssetList>', "<Asset><Id>urn:uuid:#{fixture_uuid(8)}</Id><PackingList/><ChunkList><Chunk><Path>other.xml</Path></Chunk></ChunkList></Asset></AssetList>"))
       [[], ['--as-asset-store']].each do |flags|

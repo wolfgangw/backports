@@ -11,6 +11,7 @@ require_relative "composition_audio_inspection"
 require_relative "audio_channels"
 require_relative "picture_rates"
 require_relative "screen_aspect_ratio"
+require_relative "xml_constraints"
 require_relative "log_writer"
 require_relative "composition_reporting"
 #
@@ -884,6 +885,17 @@ def schema_validation( errors, error_status, xml, source_file, id, type_indicato
   return valid, errors, error_status
 end
 
+# Encoding, XML declaration, DOCTYPE, CDATA and prefixes are not seen by
+# schema validation. Returns true if any finding is an error
+def record_xml_constraints(xml, profile, prefix, errors, hints, inspection_run, model)
+  findings = XmlConstraints.findings(xml.source_bytes, xml, profile)
+  findings.each do |severity, message|
+    (severity == :error ? errors : hints) << "#{prefix}: #{message}"
+    inspection_run.add_check(model, :xml_constraints, severity, "#{prefix}: #{message}") if model
+  end
+  findings.any? { |severity, _message| severity == :error }
+end
+
 def check_signature( xml )
   DC_Signature_Verification.new(xml, desired_role: %w[CompositionPlaylist PackingList].include?(xml.root.name) ? 'CS' : nil)
 end
@@ -1276,6 +1288,9 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
       report << errors.last
     end
   end
+
+  # Check XML constraints
+  cpl_errors = true if record_xml_constraints(xml, cpl_ns == MStr::Smpte_cpl ? :smpte : :interop, "CPL #{cpl_id}", errors, hints, inspection_run, cpl_model)
 
   # Check signature
   if @c14n_available
