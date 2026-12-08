@@ -206,4 +206,24 @@ class SubtitleInspectionTest < Minitest::Test
       refute skipped.any? { |f| f[:code].start_with?('timed-text.schema.') }
     end
   end
+
+  def test_xml_constraints_follow_the_subtitle_format
+    with_inspection_fixture do
+      constraints = lambda do |data, **options|
+        result = runtime.inspect_subtitle_document(Nokogiri::XML(data), 'subtitle.xml', {}, {}, data: data, **options)
+        refute result[:findings].any? { |f| f[:code] == 'timed-text.root.invalid' }, result[:findings].inspect
+        result[:findings].select { |f| f[:code] == 'timed-text.xml-constraints' }
+      end
+      utf16 = ->(xml) { "\uFEFF<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n#{xml}".encode(Encoding::UTF_16LE).b }
+      interop = "<DCSubtitle><SubtitleID>#{fixture_uuid(6)}</SubtitleID><ReelNumber>1</ReelNumber><Language>en</Language><Subtitle SpotNumber='1' TimeIn='00:00:01:000' TimeOut='00:00:02:000'><Text>Hello</Text></Subtitle></DCSubtitle>"
+      assert_empty constraints.call(utf16.call(interop))
+      missing = constraints.call(interop.b)
+      assert_equal [:error], missing.map { |f| f[:severity] }
+      assert_includes missing.first[:message], 'XML declaration is missing'
+
+      smpte = "<SubtitleReel xmlns='http://www.smpte-ra.org/schemas/428-7/2010/DCST'><Id>urn:uuid:#{fixture_uuid(6)}</Id><ContentTitleText>Test</ContentTitleText><IssueDate>2026-10-03T00:00:00Z</IssueDate><EditRate>24 1</EditRate><TimeCodeRate>24</TimeCodeRate><SubtitleList><Subtitle TimeIn='00:00:01:00' TimeOut='00:00:02:00'><Text>Hello</Text></Subtitle></SubtitleList></SubtitleReel>"
+      found = constraints.call(utf16.call(smpte), embedded: true)
+      assert found.any? { |f| f[:severity] == :error && f[:message].include?('UTF-8 is required') }, found.inspect
+    end
+  end
 end

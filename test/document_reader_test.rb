@@ -42,16 +42,57 @@ class DocumentReaderTest < Minitest::Test
     end
   end
 
+  def test_reads_utf16_dcsubtitle_with_and_without_byte_order_mark
+    [Encoding::UTF_16LE, Encoding::UTF_16BE].product(["\uFEFF", ""]).each do |encoding, mark|
+      xml = %(#{mark}<?xml version="1.0" encoding="UTF-16"?>\n<DCSubtitle><SubtitleID>subtitle-id</SubtitleID><Text>Hällo</Text></DCSubtitle>)
+      Tempfile.create("dcp-utf16") do |file|
+        file.binmode
+        file.write(xml.encode(encoding))
+        file.flush
+        document, errors, failed = reader.read_type("DCSubtitle", file.path, [], false)
+        assert document, "#{encoding} #{mark.inspect}: #{errors.inspect}"
+        refute failed
+        assert_equal "Hällo", document.at_xpath("//Text").text
+      end
+    end
+  end
+
   private
 
-  def read_uuid(xml)
+  def reader
     logger = Object.new
     logger.define_singleton_method(:info) { |_message| }
-    reader = DcpInspect::XML::DocumentReader.new(logger: logger, mxf_inspector: ->(_) { flunk "XML treated as MXF" })
+    DcpInspect::XML::DocumentReader.new(logger: logger, mxf_inspector: ->(_) { flunk "XML treated as MXF" })
+  end
+
+  def read_uuid(xml)
     Tempfile.create("dcp-id") do |file|
       file.write(xml)
       file.flush
       reader.asset_uuid(file.path)
+    end
+  end
+
+  def test_keeps_the_bytes_of_a_document_but_not_of_essence
+    xml = %(<?xml version="1.0" encoding="UTF-8"?>\n<AssetMap><Id>urn:uuid:asset-id</Id></AssetMap>\n)
+    Tempfile.create("dcp-bytes") do |file|
+      file.write(xml)
+      file.flush
+      assert_equal xml.b, reader.xml(file.path).source_bytes
+    end
+    Tempfile.create("dcp-essence") do |file|
+      file.binmode
+      file.write("\x06\x0E\x2B\x34".b + "\x00".b * (8 << 20))
+      file.flush
+      File.open(file.path, "rb") do |io|
+        recorder = DcpInspect::XML::DocumentReader::Recorder.new(io)
+        begin
+          Nokogiri::XML(recorder)
+        rescue StandardError
+          nil
+        end
+        assert_operator recorder.bytes.bytesize, :<, 1 << 20
+      end
     end
   end
 end

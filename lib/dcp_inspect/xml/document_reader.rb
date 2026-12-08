@@ -2,9 +2,33 @@
 
 require "nokogiri"
 
+# The bytes a document was parsed from, as read by DcpInspect::XML::DocumentReader
+class Nokogiri::XML::Document
+  attr_accessor :source_bytes
+end
+
 module DcpInspect
   module XML
     class DocumentReader
+      # Passes the parser's reads through and keeps the bytes. The parser stops
+      # reading where it gives up, so essence files are not held in memory.
+      class Recorder
+        attr_reader :bytes
+
+        def initialize(io)
+          @io = io
+          @bytes = String.new(encoding: Encoding::BINARY)
+        end
+
+        def read(length)
+          @io.read(length)&.tap { |chunk| @bytes << chunk }
+        end
+
+        def eof?
+          @io.eof?
+        end
+      end
+
       def initialize(logger:, mxf_inspector:)
         @logger = logger
         @mxf_inspector = mxf_inspector
@@ -53,7 +77,12 @@ module DcpInspect
       private
 
       def parse(file)
-        Nokogiri::XML(File.open(file))
+        File.open(file, 'rb') do |io|
+          recorder = Recorder.new(io)
+          document = Nokogiri::XML(recorder, file)
+          document.source_bytes = recorder.bytes
+          document
+        end
       rescue StandardError => error
         @logger.info "#{file}: #{error.message}"
         nil
