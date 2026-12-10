@@ -42,6 +42,15 @@ class DocumentReaderTest < Minitest::Test
     end
   end
 
+  def test_error_text_cannot_pose_as_not_xml
+    with_reader('<PackingList xmlns:x="Document is empty"/>') do |reader, path|
+      document, errors, failed = reader.read_type("PackingList", path, [], false)
+      refute document
+      assert failed
+      assert_match(/Syntax error/, errors.first)
+    end
+  end
+
   private
 
   def read_uuid(xml)
@@ -53,5 +62,19 @@ class DocumentReaderTest < Minitest::Test
       file.flush
       reader.asset_uuid(file.path)
     end
+  end
+
+  def with_reader(content)
+    messages = []
+    logger = Object.new
+    logger.define_singleton_method(:info) { |message| messages << message }
+    reader = DcpInspect::XML::DocumentReader.new(logger: logger, mxf_inspector: ->(_) {})
+    Tempfile.create("dcp-reader") do |file|
+      file.binmode
+      file.write(content)
+      file.flush
+      yield reader, file.path
+    end
+    messages
   end
 end

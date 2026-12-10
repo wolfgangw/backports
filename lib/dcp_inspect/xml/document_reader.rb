@@ -5,6 +5,9 @@ require "nokogiri"
 module DcpInspect
   module XML
     class DocumentReader
+      # libxml2 XML_ERR_DOCUMENT_EMPTY: the input is not XML at all (MXF, PNG, fonts).
+      DOCUMENT_EMPTY = 4
+
       def initialize(logger:, mxf_inspector:)
         @logger = logger
         @mxf_inspector = mxf_inspector
@@ -15,7 +18,7 @@ module DcpInspect
         return [false, errors, error_status] unless document
 
         document.errors.each do |error|
-          next if error.message.match?(/Start tag expected|Document is empty/)
+          next if error.code == DOCUMENT_EMPTY
 
           errors << "Syntax error ❌: #{file}: #{error}"
           error_status = true
