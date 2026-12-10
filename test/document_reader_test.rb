@@ -42,6 +42,27 @@ class DocumentReaderTest < Minitest::Test
     end
   end
 
+  def test_error_text_cannot_pose_as_not_xml
+    with_reader('<PackingList xmlns:x="Document is empty"/>') do |reader, path|
+      document, errors, failed = reader.read_type("PackingList", path, [], false)
+      refute document
+      assert failed
+      assert_match(/Syntax error/, errors.first)
+    end
+  end
+
+  def test_binary_assets_are_quietly_not_xml
+    # TrueType starts with NUL: libxml2 builds no document and Nokogiri raises.
+    ["\x00\x01\x00\x00".b, "OTTO".b].each do |magic|
+      messages = with_reader(magic) do |reader, path|
+        refute reader.xml(path), magic.inspect
+        assert_nil reader.asset_uuid(path), magic.inspect
+        assert_equal [false, [], false], reader.read_type("PackingList", path, [], false), magic.inspect
+      end
+      assert_empty messages, magic.inspect
+    end
+  end
+
   private
 
   def read_uuid(xml)
@@ -53,5 +74,19 @@ class DocumentReaderTest < Minitest::Test
       file.flush
       reader.asset_uuid(file.path)
     end
+  end
+
+  def with_reader(content)
+    messages = []
+    logger = Object.new
+    logger.define_singleton_method(:info) { |message| messages << message }
+    reader = DcpInspect::XML::DocumentReader.new(logger: logger, mxf_inspector: ->(_) {})
+    Tempfile.create("dcp-reader") do |file|
+      file.binmode
+      file.write(content)
+      file.flush
+      yield reader, file.path
+    end
+    messages
   end
 end
