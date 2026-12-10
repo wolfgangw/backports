@@ -12,6 +12,12 @@ module DcpInspect
       FIELDS = %i[content aspect language territory audio resolution studio date facility].freeze
       AUDIO = %w[51 71 10 20 21 MOS IAB HI VI SL ATMOS AURO DTSX DBOX 61].freeze
       SUFFIX = /\A(?:(?:IOP|SMPTE)(?:-3D)?|i3D(?:-(?:gb|ngb))?|(?:OV|VF)(?:-\d+)?)\z/
+      # Naming claims that promise a reel track: the reference kind recorded
+      # by CPL inspection and the CPL elements it stands for.
+      TRACK_CLAIMS = {
+        'rendered subtitles' => { kind: :subtitle, elements: 'MainSubtitle' },
+        'CCAP' => { kind: :caption, elements: 'ClosedCaption or MainClosedCaption' }
+      }.freeze
       module_function
 
       def language(raw, subtitle = false)
@@ -148,7 +154,39 @@ module DcpInspect
         elsif claim == 'VF' && external == []
           messages << 'ContentTitleText claims VF but all referenced assets are listed in the declaring PKL'
         end
-        messages
+        messages + track_findings(title, evidence[:tracks])
+      end
+
+      # What a title says about each TRACK_CLAIMS entry: true (claimed),
+      # false (ruled out) or absent (unknown, so not comparable).
+      def track_claims(title)
+        # Read the flags from the raw name: caption_flags is empty whenever the
+        # parser cannot place the language field (UK-EN also scores as territory).
+        naming = title[:raw].delete_prefix(title[:fields][:title].to_s)
+        flags = naming.split(/[_-]/) & %w[CCAP OCAP]
+        claims = { 'CCAP' => flags.include?('CCAP') }
+        return claims unless title[:fields][:language]
+        modes = title[:subtitles].map { |subtitle| subtitle[:mode] }
+        rendered = modes.include?('rendered')
+        # Next to CCAP a language may name the captions; OCAP may be burnt in.
+        unknown = modes.include?('unknown') || flags.include?(rendered ? 'CCAP' : 'OCAP')
+        claims['rendered subtitles'] = rendered unless unknown
+        claims
+      end
+
+      # tracks: reference kinds found in any reel; nil when not inspected.
+      def track_findings(title, tracks)
+        return [] unless tracks
+        claims = track_claims(title)
+        TRACK_CLAIMS.filter_map do |claim, track|
+          claimed, referenced = claims[claim], tracks.include?(track[:kind])
+          next if claimed.nil? || claimed == referenced
+          if claimed
+            "ContentTitleText claims #{claim} but no reel references #{track[:elements]}"
+          else
+            "ContentTitleText does not claim #{claim} but reels reference #{track[:elements]}"
+          end
+        end
       end
     end
   end
