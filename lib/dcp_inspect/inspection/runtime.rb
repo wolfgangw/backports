@@ -1568,7 +1568,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
         reels_references[ index ][ :sound ] = true
       when 'MainSubtitle'
         reels_references[ index ][ :subtitle ] = true if asset.namespace&.href == cpl_ns
-      when 'ClosedCaption'
+      when 'ClosedCaption', 'MainClosedCaption' # SMPTE ST 429-12, Interop extension
         reels_references[ index ][ :caption ] = true
       end
 
@@ -2419,7 +2419,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
   title_findings = DcpInspect::Inspection::ContentTitle.compare(title_claims, {
     standard: cpl_type, dimension: composition_summary[:spatiality],
     frame_rate: composition_edit_rate, resolution: composition_summary[:resolution],
-    external_ids: external_ids
+    external_ids: external_ids, tracks: reels_references.flat_map(&:keys)
   })
   title_findings.each { |message| hints << "CPL #{cpl_id}: #{message}" }
   if cpl_model && title_claims[:recognized]

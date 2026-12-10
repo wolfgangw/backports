@@ -60,4 +60,60 @@ class ContentTitleTest < Minitest::Test
       assert result[:hints].any? { |m| m.include?('standard claims SMPTE') }
     end
   end
+
+  def track_findings(language, *tracks)
+    Parser.compare(Parser.parse(NAME.sub('EN-XX', language)), { tracks: tracks })
+  end
+
+  def test_track_claims_are_compared_with_referenced_tracks
+    subtitle = 'rendered subtitles but no reel references MainSubtitle'
+    caption = 'CCAP but reels reference ClosedCaption or MainClosedCaption'
+    assert_empty track_findings('EN-XX')
+    assert_empty track_findings('EN-FR', :subtitle)
+    assert_empty track_findings('EN-XX-CCAP', :caption)
+    assert_equal ["ContentTitleText claims #{subtitle}"], track_findings('EN-FR')
+    assert_equal ['ContentTitleText does not claim rendered subtitles but reels reference MainSubtitle'],
+      track_findings('EN-fr', :subtitle)
+    assert_equal ['ContentTitleText claims CCAP but no reel references ClosedCaption or MainClosedCaption'],
+      track_findings('EN-XX-CCAP')
+    # Issue #108: subtitles delivered as closed captions only.
+    assert_equal ["ContentTitleText claims #{subtitle}", "ContentTitleText does not claim #{caption}"],
+      track_findings('EN-FR', :caption)
+  end
+
+  def test_unknown_track_claims_are_not_compared
+    assert_empty track_findings('EN-EN-CCAP', :caption) # the language may name the captions
+    assert_empty track_findings('EN-XX-OCAP', :subtitle) # open captions as timed text ...
+    assert_empty track_findings('EN-fr-OCAP') # ... or burnt in
+    assert_empty track_findings('EN-FR-Fr') # unregistered subtitle code
+    assert_empty Parser.compare(Parser.parse(NAME.sub('EN-XX', 'EN-FR')), {}) # tracks not inspected
+    assert_empty Parser.compare(Parser.parse('A free form title'), { tracks: [:caption] })
+    assert_empty Parser.compare(Parser.parse("CCAP-Test_#{NAME}"), { tracks: [] }) # not a naming particle
+  end
+
+  def test_caption_flag_is_compared_when_the_language_field_is_unassigned
+    # Issue #108: Ukrainian audio, English subtitles. The parser cannot place
+    # UK-EN because UK is also a territory code, so only CCAP is compared.
+    title = 'Photophobia_FTR-1_F-178_UK-EN_51_2K_20231023_SMPTE_OV'
+    assert_includes Parser.compare(Parser.parse(title), { tracks: %i[picture sound caption] }),
+      'ContentTitleText does not claim CCAP but reels reference ClosedCaption or MainClosedCaption'
+    assert_empty Parser.compare(Parser.parse(title.sub('UK-EN', 'UK-EN-CCAP')), { tracks: %i[picture sound caption] })
+  end
+
+  def test_track_mismatch_is_a_hint_for_closed_captions_in_any_namespace
+    with_inspection_fixture do
+      caption = reference('cc:MainClosedCaption', 6).sub('<cc:MainClosedCaption>',
+        '<cc:MainClosedCaption xmlns:cc="http://www.digicine.com/PROTO-ASDCP-CC-CPL-20070926#">')
+      write_cpl(reels: [reference('MainPicture', 4) + reference('MainSound', 5) + caption])
+      path = File.join(@directory, 'CPL.xml')
+      File.write(path, File.read(path).sub('Metadata test', NAME.sub('EN-XX', 'EN-FR')))
+      write_package
+      result = inspect_fixture
+      assert result[:hints].any? { |m| m.include?('claims rendered subtitles but no reel references MainSubtitle') }
+      assert result[:hints].any? { |m| m.include?('does not claim CCAP but reels reference') }
+      refute result[:errors].any? { |m| m.include?('ContentTitleText') }
+      naming = result[:inspection_run].compositions.values.first.checks.find { |c| c.kind == :naming }
+      assert_includes naming.message, 'does not claim CCAP'
+    end
+  end
 end
