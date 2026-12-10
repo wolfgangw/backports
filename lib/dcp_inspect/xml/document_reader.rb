@@ -57,6 +57,11 @@ module DcpInspect
 
       def parse(file)
         Nokogiri::XML(File.open(file))
+      rescue Nokogiri::XML::SyntaxError => error
+        # libxml2 builds no document for a leading NUL (e.g. TrueType), so
+        # Nokogiri raises what it otherwise collects in Document#errors.
+        @logger.info "#{file}: #{error.message}" unless error.code == DOCUMENT_EMPTY
+        nil
       rescue StandardError => error
         @logger.info "#{file}: #{error.message}"
         nil
