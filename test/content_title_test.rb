@@ -99,4 +99,21 @@ class ContentTitleTest < Minitest::Test
       'ContentTitleText does not claim CCAP but reels reference ClosedCaption or MainClosedCaption'
     assert_empty Parser.compare(Parser.parse(title.sub('UK-EN', 'UK-EN-CCAP')), { tracks: %i[picture sound caption] })
   end
+
+  def test_track_mismatch_is_a_hint_for_closed_captions_in_any_namespace
+    with_inspection_fixture do
+      caption = reference('cc:MainClosedCaption', 6).sub('<cc:MainClosedCaption>',
+        '<cc:MainClosedCaption xmlns:cc="http://www.digicine.com/PROTO-ASDCP-CC-CPL-20070926#">')
+      write_cpl(reels: [reference('MainPicture', 4) + reference('MainSound', 5) + caption])
+      path = File.join(@directory, 'CPL.xml')
+      File.write(path, File.read(path).sub('Metadata test', NAME.sub('EN-XX', 'EN-FR')))
+      write_package
+      result = inspect_fixture
+      assert result[:hints].any? { |m| m.include?('claims rendered subtitles but no reel references MainSubtitle') }
+      assert result[:hints].any? { |m| m.include?('does not claim CCAP but reels reference') }
+      refute result[:errors].any? { |m| m.include?('ContentTitleText') }
+      naming = result[:inspection_run].compositions.values.first.checks.find { |c| c.kind == :naming }
+      assert_includes naming.message, 'does not claim CCAP'
+    end
+  end
 end
