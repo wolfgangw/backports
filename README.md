@@ -119,6 +119,15 @@ compared with membership in the declaring PKL, independently of whether an
 external asset is available elsewhere in an asset store. Parsed claims and
 external asset IDs appear in composition `naming` check details.
 
+When the language field is clear, the inspector compares subtitle and closed
+caption claims with the tracks referenced across the CPL. Uppercase subtitle
+codes indicate rendering at playback, lowercase codes indicate burned-in text.
+A language next to `CCAP` may describe the closed captions themselves.
+`OCAP` and `OPNCAP` identify open captions. Only language-field suffixes count
+as caption flags. An ambiguous language field produces no track mismatch hint.
+The comparison uses the CPL namespace for `MainSubtitle` and the respective
+extension namespaces for SMPTE `ClosedCaption` and Interop `MainClosedCaption`.
+
 Interop DCSubtitle XML and extracted SMPTE timed text share timing, font,
 resource, and content checks. These cover subtitle ordering, positive intervals,
 fade durations, native timeline bounds, font IDs and glyph availability,
