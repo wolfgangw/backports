@@ -57,6 +57,51 @@ class DocumentReaderTest < Minitest::Test
     end
   end
 
+  def test_error_text_cannot_pose_as_not_xml
+    with_reader('<PackingList xmlns:x="Document is empty"/>') do |reader, path|
+      document, errors, failed = reader.read_type("PackingList", path, [], false)
+      refute document
+      assert failed
+      assert_match(/Syntax error/, errors.first)
+    end
+  end
+
+  def test_binary_assets_are_quietly_not_xml
+    # TrueType starts with NUL: libxml2 builds no document and Nokogiri raises.
+    ["\x00\x01\x00\x00".b, "OTTO".b].each do |magic|
+      messages = with_reader(magic) do |reader, path|
+        refute reader.xml(path), magic.inspect
+        assert_nil reader.asset_uuid(path), magic.inspect
+        assert_equal [false, [], false], reader.read_type("PackingList", path, [], false), magic.inspect
+      end
+      assert_empty messages, magic.inspect
+    end
+  end
+
+  def test_keeps_the_bytes_of_a_document_but_not_of_essence
+    xml = %(<?xml version="1.0" encoding="UTF-8"?>\n<AssetMap><Id>urn:uuid:asset-id</Id></AssetMap>\n)
+    Tempfile.create("dcp-bytes") do |file|
+      file.write(xml)
+      file.flush
+      assert_equal xml.b, reader.xml(file.path).source_bytes
+      refute_respond_to Nokogiri::XML(xml), :source_bytes
+    end
+    Tempfile.create("dcp-essence") do |file|
+      file.binmode
+      file.write("\x06\x0E\x2B\x34".b + "\x00".b * (8 << 20))
+      file.flush
+      File.open(file.path, "rb") do |io|
+        recorder = DcpInspect::XML::DocumentReader::Recorder.new(io)
+        begin
+          Nokogiri::XML(recorder)
+        rescue Nokogiri::XML::SyntaxError => error
+          assert_equal DcpInspect::XML::DocumentReader::DOCUMENT_EMPTY, error.code
+        end
+        assert_operator recorder.bytes.bytesize, :<, 1 << 20
+      end
+    end
+  end
+
   private
 
   def reader
@@ -73,26 +118,17 @@ class DocumentReaderTest < Minitest::Test
     end
   end
 
-  def test_keeps_the_bytes_of_a_document_but_not_of_essence
-    xml = %(<?xml version="1.0" encoding="UTF-8"?>\n<AssetMap><Id>urn:uuid:asset-id</Id></AssetMap>\n)
-    Tempfile.create("dcp-bytes") do |file|
-      file.write(xml)
-      file.flush
-      assert_equal xml.b, reader.xml(file.path).source_bytes
-    end
-    Tempfile.create("dcp-essence") do |file|
+  def with_reader(content)
+    messages = []
+    logger = Object.new
+    logger.define_singleton_method(:info) { |message| messages << message }
+    reader = DcpInspect::XML::DocumentReader.new(logger: logger, mxf_inspector: ->(_) {})
+    Tempfile.create("dcp-reader") do |file|
       file.binmode
-      file.write("\x06\x0E\x2B\x34".b + "\x00".b * (8 << 20))
+      file.write(content)
       file.flush
-      File.open(file.path, "rb") do |io|
-        recorder = DcpInspect::XML::DocumentReader::Recorder.new(io)
-        begin
-          Nokogiri::XML(recorder)
-        rescue StandardError
-          nil
-        end
-        assert_operator recorder.bytes.bytesize, :<, 1 << 20
-      end
+      yield reader, file.path
     end
+    messages
   end
 end
