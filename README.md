@@ -108,6 +108,21 @@ check details independently expose cryptographic verification, certificate
 compliance, and Signer identity; role errors do not become signature-math errors.
 Certificate compliance here does not assert external trust or revocation status.
 
+## XML encoding and declarations
+
+The inspector checks the source bytes even with `--no-schema`. AssetMaps,
+PKLs, CPLs and SMPTE timed text require UTF-8. Interop DCSubtitle also accepts
+UTF-16 with a byte order mark. Invalid byte sequences, conflicting encoding
+declarations and inconsistent byte order marks produce errors.
+
+For SMPTE PKLs, CPLs and timed text, the inspector reports ST 429-17 guidance
+as hints because the XML namespace alone does not establish the applicable
+edition. These checks cover the declaration, UTF-8 BOM, standalone attribute,
+DTD markup, CDATA and namespace prefixes. AssetMaps and Interop documents
+follow their own specifications. For CineCanvas subtitles, missing declarations,
+missing encoding attributes and lowercase encoding names produce compatibility
+hints.
+
 ## Naming and subtitles
 
 ContentTitleText is parsed as a set of naming claims, preserving spelling and

@@ -156,7 +156,7 @@ module DcpInspect
               am_errors = true
             end
 
-            am_errors = true if record_xml_constraints(xml, am_ns == MStr::Smpte_am ? :smpte : :interop, "AM #{am_id}", errors, hints, inspection_run, assetmap_model)
+            am_errors = true if record_xml_constraints(xml, :assetmap, "AM #{am_id}", errors, hints, inspection_run, assetmap_model)
 
             #
             # Good to go minus possible namespace issue

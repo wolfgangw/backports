@@ -218,7 +218,7 @@ class SubtitleInspectionTest < Minitest::Test
       interop = "<DCSubtitle><SubtitleID>#{fixture_uuid(6)}</SubtitleID><ReelNumber>1</ReelNumber><Language>en</Language><Subtitle SpotNumber='1' TimeIn='00:00:01:000' TimeOut='00:00:02:000'><Text>Hello</Text></Subtitle></DCSubtitle>"
       assert_empty constraints.call(utf16.call(interop))
       missing = constraints.call(interop.b)
-      assert_equal [:error], missing.map { |f| f[:severity] }
+      assert_equal [:hint], missing.map { |f| f[:severity] }
       assert_includes missing.first[:message], 'XML declaration is missing'
 
       smpte = "<SubtitleReel xmlns='http://www.smpte-ra.org/schemas/428-7/2010/DCST'><Id>urn:uuid:#{fixture_uuid(6)}</Id><ContentTitleText>Test</ContentTitleText><IssueDate>2026-10-03T00:00:00Z</IssueDate><EditRate>24 1</EditRate><TimeCodeRate>24</TimeCodeRate><SubtitleList><Subtitle TimeIn='00:00:01:00' TimeOut='00:00:02:00'><Text>Hello</Text></Subtitle></SubtitleList></SubtitleReel>"

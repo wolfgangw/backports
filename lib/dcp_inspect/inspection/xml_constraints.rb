@@ -8,17 +8,13 @@ module DcpInspect
     # the bytes; markup and namespaces from the parsed document.
     module XmlConstraints
       STANDARD = 'SMPTE ST 429-17:2017'
-      # ST 429-17 4.2 to 4.4 are applied to every document type; the types
-      # differ in their encoding only.
-      # encodings: permitted, as named in the XML declaration
-      # label_case: severity of an encoding name that is not upper case
+      # ST 429-2:2023 §6.3 covers CPL, PKL and timed text. Their namespaces
+      # also occur in editions predating ST 429-17, so flag modern rules as hints.
       PROFILES = {
-        # ST 429-7 CPL, ST 429-8 PKL, ST 429-9 AssetMap, ST 428-7 timed text
-        smpte: { encodings: %w[UTF-8], source: "#{STANDARD} 4.1, 4.2", label_case: :hint },
-        # "encoded using the UTF-8 character encoding scheme"
-        interop: { encodings: %w[UTF-8], source: 'Interop CPL, PKL and AssetMap specifications', label_case: :hint },
-        # Interop DCSubtitle
-        cinecanvas: { encodings: %w[UTF-8 UTF-16], source: 'TI 2504760 CineCanvas, section 1.2', label_case: :error }
+        smpte: { encodings: %w[UTF-8], source: 'ST 429-2 §6.3', declaration: "#{STANDARD} §4.2" },
+        assetmap: { encodings: %w[UTF-8], source: 'ST 429-9:2014 Annex A.3 or Interop AssetMap specification' },
+        interop: { encodings: %w[UTF-8], source: 'Interop CPL and PKL specifications' },
+        cinecanvas: { encodings: %w[UTF-8 UTF-16], source: 'CineCanvas §1.2', declaration: 'CineCanvas §§1.2–1.3' }
       }.freeze
       # The declared name is only ever compared, never used to pick a decoder.
       ENCODINGS = {
@@ -64,14 +60,15 @@ module DcpInspect
         end
         if bom && bom != detected
           findings << [:error, "Byte Order Mark is #{bom} but the content is #{detected}"]
-        elsif bom && family == 'UTF-8'
+        elsif bom && family == 'UTF-8' && profile == :smpte
           findings << [:hint, "Byte Order Mark in a UTF-8 document (#{STANDARD} 4.3)"]
         elsif bom.nil? && family == 'UTF-16'
-          findings << [:hint, "#{detected} without Byte Order Mark, byte order taken from the content; XML 1.0 4.3.3 requires the mark"]
+          findings << [:error, "#{detected} without Byte Order Mark (required by XML 1.0 §4.3.3)"]
         end
         text = text.scrub.encode(Encoding::UTF_8)
-        findings.concat(declaration_findings(text, detected, document, rules))
-        findings.concat(markup_findings(document))
+        findings.concat(declaration_findings(text, detected, profile))
+        findings.concat(markup_findings(document)) if profile == :smpte
+        findings
       end
 
       # [encoding of the content or nil, encoding of the Byte Order Mark or nil, bytes after the mark]
@@ -102,42 +99,29 @@ module DcpInspect
         end
       end
 
-      # The declaration can only be the first thing in a document (XML 1.0
-      # [22]), so requiring it also requires the document to start with '<'.
-      def declaration_findings(text, detected, document, rules)        family = detected[/\AUTF-\d+/]
-        expected = rules[:encodings].include?(family) ? family : rules[:encodings].first
-        unless (declaration = text[DECLARATION])
-          problem = text.start_with?('<') ? 'XML declaration is missing' : "Document does not start with '<'"
-          return [[:error, %(#{problem}; expected <?xml version="1.0" encoding="#{expected}"?> as the first characters (#{STANDARD} 4.2, 4.3))]]
+      def declaration_findings(text, detected, profile)
+        guidance = PROFILES.fetch(profile)[:declaration]
+        declaration = text[DECLARATION]
+        unless declaration
+          return [] unless guidance
+          return [[:hint, "XML declaration is missing at the start of the document (#{guidance})"]]
         end
+
         version, label, standalone = PSEUDO_ATTRIBUTES.map { |pattern| declaration[pattern, 2] }
         findings = []
-        findings << [:error, %(XML declaration has version #{version.inspect}; expected "1.0" (#{STANDARD} 4.2))] unless version == '1.0'
+        findings << [:error, %(XML declaration has version #{version.inspect}, expected "1.0")] unless version == '1.0'
+        family = detected[/\AUTF-\d+/]
         if label.nil?
-          findings << [:error, %(XML declaration has no encoding; expected encoding="#{expected}" (#{rules[:source]}))]
-        elsif label.casecmp?(expected)
-          findings << [rules[:label_case], "XML declaration encoding #{label.inspect} is not upper case; expected #{expected.inspect}"] unless label == expected
-        else
-          findings << [:error, "XML declaration encoding is #{label.inspect}, the content is #{detected}; expected #{expected.inspect} (#{rules[:source]})"]
+          findings << [:hint, "XML declaration has no encoding (#{guidance})"] if guidance
+        elsif !label.casecmp?(family)
+          findings << [:error, "XML declaration encoding is #{label.inspect}, the content is #{detected}"]
+        elsif guidance && label != family
+          findings << [:hint, "XML declaration encoding #{label.inspect} is not upper case. Use #{family} for interoperability."]
         end
-        if standalone == 'yes'
-          findings << [:hint, %(XML declaration has standalone="yes": #{standalone_claim(document)}. #{STANDARD} 4.2 permits "no" or none)]
+        if standalone == 'yes' && profile == :smpte
+          findings << [:hint, %(XML declaration has standalone="yes". #{STANDARD} §4.2 permits "no" or omission.)]
         end
         findings
-      end
-
-      # XML 1.0 2.9: "yes" claims that no external markup declarations (DTD
-      # external subset, parameter entities) affect the content. Schemas and
-      # namespace prefixes play no part in it.
-      def standalone_claim(document)
-        dtd = document.internal_subset
-        if dtd.nil?
-          'there is no DOCTYPE, hence no external markup declarations, and the claim has no meaning (XML 1.0 2.9)'
-        elsif dtd.external_id || dtd.system_id
-          'the DOCTYPE names an external subset, which is not read, so the claim is unverified'
-        else
-          'the DOCTYPE names no external subset'
-        end
       end
 
       def markup_findings(document)

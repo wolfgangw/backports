@@ -21,7 +21,7 @@ class XmlConstraintsTest < Minitest::Test
   end
 
   def test_compliant_documents_have_no_findings
-    ['', ' standalone="no"'].product(%i[smpte interop cinecanvas]).each do |standalone, profile|
+    ['', ' standalone="no"'].product(%i[smpte assetmap interop cinecanvas]).each do |standalone, profile|
       assert_empty check(%(<?xml version="1.0" encoding="UTF-8"#{standalone}?>\n<a xmlns="urn:x">é</a>), profile)
     end
     ['', "\n", "\r\n", "\n\n"].each { |ending| assert_empty check("#{XML_PROLOG}<a/>#{ending}") }
@@ -42,52 +42,50 @@ class XmlConstraintsTest < Minitest::Test
   end
 
   def test_utf8_is_required_outside_cinecanvas
-    %i[smpte interop].each do |profile|
+    %i[smpte assetmap interop].each do |profile|
       assert_finding :error, /Encoded as UTF-16LE; UTF-8 is required/, encoded(UTF16), profile
-      assert_finding :error, /encoding is "UTF-16", the content is UTF-16LE; expected "UTF-8"/, encoded(UTF16), profile
+      assert_equal 1, check(encoded(UTF16), profile).size
       assert_finding :error, /Not valid UTF-8 at byte offset #{XML_PROLOG.bytesize + 3}: E9/, "#{XML_PROLOG}<a>\xE9</a>\n", profile
     end
   end
 
-  def test_declaration_must_name_the_detected_encoding
+  def test_declaration_guidance_depends_on_document_type
     {
       '<a/>' => /XML declaration is missing/,
+      ' <a/>' => /XML declaration is missing/,
+      %(<?xml-stylesheet href="a.xsl"?>\n<a/>) => /XML declaration is missing/,
       %(<?xml version="1.0"?>\n<a/>) => /XML declaration has no encoding/,
-      %(<?xml version="1.0" encoding="ISO-8859-1"?>\n<a/>) => /encoding is "ISO-8859-1", the content is UTF-8/
+      %(<?xml version="1.0" encoding="utf-8"?>\n<a/>) => /not upper case/
     }.each do |data, pattern|
-      %i[smpte interop cinecanvas].each { |profile| assert_finding :error, pattern, data, profile }
+      %i[smpte cinecanvas].each { |profile| assert_finding :hint, pattern, data, profile }
+      %i[assetmap interop].each { |profile| assert_empty check(data, profile) }
     end
-    lower = %(<?xml version="1.0" encoding="utf-8"?>\n<a/>)
-    { smpte: :hint, interop: :hint, cinecanvas: :error }.each do |profile, severity|
-      assert_equal [severity], check(lower, profile).map(&:first), profile.to_s
+  end
+
+  def test_declaration_must_agree_with_the_content_for_all_profiles
+    data = %(<?xml version="1.0" encoding="ISO-8859-1"?>\n<a/>)
+    Constraints::PROFILES.each_key do |profile|
+      assert_finding :error, /encoding is "ISO-8859-1", the content is UTF-8/, data, profile
     end
   end
 
   def test_version_other_than_1_0_is_an_error_for_every_profile
-    %i[smpte interop cinecanvas].each do |profile|
+    %i[smpte assetmap interop cinecanvas].each do |profile|
       assert_finding :error, /version "1.1"/, %(<?xml version="1.1" encoding="UTF-8"?>\n<a/>), profile
     end
   end
 
-  def test_prohibited_markup_is_a_hint_for_every_profile
+  def test_modern_smpte_guidance_is_scoped_to_cpl_pkl_and_timed_text
     {
       "#{XML_PROLOG}<!DOCTYPE a [<!ELEMENT a (#PCDATA)><!ATTLIST a b CDATA #IMPLIED>]>\n<a/>" => /Prohibited DOCTYPE, ELEMENT, ATTLIST present/,
-      "#{XML_PROLOG}<a><![CDATA[x]]></a>" => /Prohibited CDATA present/
+      "#{XML_PROLOG}<a><![CDATA[x]]></a>" => /Prohibited CDATA present/,
+      %(<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a/>) => /standalone="yes"/,
+      "\uFEFF#{XML_PROLOG}<a/>" => /Byte Order Mark/,
+      %(#{XML_PROLOG}<p:a xmlns:p="urn:x"/>) => /: 1, first p:a /,
+      %(#{XML_PROLOG}<root xmlns="urn:a" xmlns:a="urn:a"><a:child/></root>) => /: 1, first a:child /
     }.each do |data, pattern|
-      %i[smpte interop cinecanvas].each do |profile|
-        assert_equal [:hint], check(data, profile).map(&:first), data
-        assert_finding :hint, pattern, data, profile
-      end
-    end
-  end
-
-  def test_document_starts_with_the_xml_declaration
-    %i[smpte interop cinecanvas].each do |profile|
-      assert_equal [:error], check(' <a/>', profile).map(&:first)
-      assert_finding :error, /Document does not start with '<'; expected <\?xml/, ' <a/>', profile
-      assert_finding :error, /Document does not start with '<'/, "\n#{XML_PROLOG}<a/>", profile
-      assert_finding :error, /Document does not start with '<'/, "\uFEFF\n<a/>", profile
-      assert_finding :error, /XML declaration is missing; expected <\?xml/, %(<?xml-stylesheet href="a.xsl"?>\n<a/>), profile
+      assert_finding :hint, pattern, data, :smpte
+      %i[assetmap interop cinecanvas].each { |profile| assert_empty check(data, profile) }
     end
   end
 
@@ -95,27 +93,8 @@ class XmlConstraintsTest < Minitest::Test
     assert_empty check("#{XML_PROLOG}<?note <!DOCTYPE root> <![CDATA[ ?>\n<!-- <!DOCTYPE a> <![CDATA[ -->\n<a/>")
   end
 
-  def test_prefixes_in_the_top_level_namespace_are_hints
-    {
-      %(<p:a xmlns:p="urn:x"/>) => /: 1, first p:a /,
-      %(<root xmlns="urn:a" xmlns:a="urn:a"><a:child/></root>) => /: 1, first a:child /,
-      %(<am:AssetMap xmlns:am="urn:a"><am:Id/><am:AssetList/></am:AssetMap>) => /: 3, first am:AssetMap /
-    }.each do |markup, pattern|
-      %i[smpte interop].each do |profile|
-        assert_equal [:hint], check(XML_PROLOG + markup, profile).map(&:first), markup
-        assert_finding :hint, pattern, XML_PROLOG + markup, profile
-      end
-    end
+  def test_extension_namespace_prefix_is_appropriate
     assert_empty check(%(#{XML_PROLOG}<root xmlns="urn:a"><b:child xmlns:b="urn:b"><b:leaf/></b:child></root>))
-  end
-
-  def test_standalone_yes_is_a_hint_stating_whether_the_claim_holds
-    yes = %(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n)
-    %i[smpte interop cinecanvas].each do |profile|
-      assert_equal [:hint], check("#{yes}<a/>", profile).map(&:first)
-      assert_finding :hint, /standalone="yes": there is no DOCTYPE/, "#{yes}<a/>", profile
-    end
-    assert_finding :hint, /standalone="yes": the DOCTYPE names an external subset/, %(#{yes}<!DOCTYPE a SYSTEM "a.dtd">\n<a/>)
   end
 
   def test_byte_order_mark_must_agree_with_the_content
@@ -124,25 +103,23 @@ class XmlConstraintsTest < Minitest::Test
     assert_finding :error, /Byte Order Mark is UTF-16BE but the content is UTF-16LE/, swapped, :cinecanvas
   end
 
-  # commit 2
   def test_cinecanvas_accepts_utf16_in_either_byte_order
     [Encoding::UTF_16LE, Encoding::UTF_16BE].each do |order|
       assert_empty check(encoded(UTF16, order), :cinecanvas)
-      assert_equal [:hint], check(encoded(UTF16, order, bom: false), :cinecanvas).map(&:first)
-      assert_finding :hint, /#{order.name} without Byte Order Mark/, encoded(UTF16, order, bom: false), :cinecanvas
+      assert_equal [:error], check(encoded(UTF16, order, bom: false), :cinecanvas).map(&:first)
+      assert_finding :error, /#{order.name} without Byte Order Mark/, encoded(UTF16, order, bom: false), :cinecanvas
     end
-    assert_equal [:hint], check("\uFEFF#{XML_PROLOG}<DCSubtitle/>", :cinecanvas).map(&:first)
+    assert_finding :hint, /not upper case/, encoded(UTF16.sub('UTF-16', 'utf-16')), :cinecanvas
   end
 
-  # commit 2
   def test_cinecanvas_encoding_name_is_utf8_or_utf16_exactly
-    %w[UTF-16LE UTF-16BE utf-16 UTF-8 ISO-8859-1].each do |name|
+    %w[UTF-16LE UTF-16BE UTF-8 ISO-8859-1].each do |name|
       assert_finding :error, /XML declaration encoding/, encoded(UTF16.sub('UTF-16', name)), :cinecanvas
     end
     assert_finding :error, /encoding is "UTF-16", the content is UTF-8/, UTF16, :cinecanvas
   end
 
-  def test_prohibited_markup_is_a_hint_in_interop_and_smpte_composition_playlists
+  def test_cdata_is_only_a_hint_in_smpte_composition_playlists
     [V::Interop_cpl, V::Smpte_cpl].each do |namespace|
       with_inspection_fixture do
         write_cpl(namespace: namespace)
@@ -151,25 +128,41 @@ class XmlConstraintsTest < Minitest::Test
         write_package
         result = inspect_fixture
         prohibited = ->(message) { message.start_with?("CPL #{fixture_uuid(3)}: Prohibited CDATA present") }
-        assert result[:hints].any?(&prohibited), result[:hints].inspect
+        assert_equal namespace == V::Smpte_cpl, result[:hints].any?(&prohibited)
         refute result[:errors].any?(&prohibited), result[:errors].inspect
         composition = result[:inspection_run].compositions.values.first
-        assert composition.checks.any? { |check| check.kind == :xml_constraints && check.status == :hint }
+        assert_equal namespace == V::Smpte_cpl, composition.checks.any? { |check| check.kind == :xml_constraints && check.status == :hint }
       end
     end
   end
 
-  def test_missing_encoding_is_an_error_in_interop_assetmap_packing_list_and_composition_playlist
+  def test_prefixed_smpte_assetmap_uses_its_own_encoding_rules
     with_inspection_fixture do
-      documents = { 'ASSETMAP' => "AM #{fixture_uuid(1)}", 'PKL.xml' => "PKL #{fixture_uuid(2)}", 'CPL.xml' => "CPL #{fixture_uuid(3)}" }
-      documents.each_key do |file|
+      original = File.join(@directory, 'ASSETMAP')
+      path = "#{original}.xml"
+      xml = File.read(original).sub(V::Interop_am, V::Smpte_am).sub('xmlns=', 'xmlns:am=')
+      xml = xml.gsub(%r{<(/?)([A-Za-z]+)}) { "<#{$1}am:#{$2}" }.sub('<am:PackingList/>', '<am:PackingList>true</am:PackingList>')
+      File.rename(original, path)
+      File.binwrite(path, xml)
+      result = inspect_fixture
+      map = result[:inspection_run].assetmaps.fetch(fixture_uuid(1))
+      refute map.checks.any? { |check| check.kind == :xml_constraints }
+
+      File.binwrite(path, encoded(xml.sub('UTF-8', 'UTF-16')))
+      result = inspect_fixture
+      assert result[:errors].any? { |line| line.include?("AM #{fixture_uuid(1)}: Encoded as UTF-16LE") }
+    end
+  end
+
+  def test_missing_encoding_is_accepted_in_interop_infrastructure
+    with_inspection_fixture do
+      %w[ASSETMAP PKL.xml CPL.xml].each do |file|
         path = File.join(@directory, file)
-        File.write(path, File.read(path).sub(' encoding="UTF-8"', ''))
+        File.write(path, File.read(path).sub(' encoding="UTF-8"') { |attr| ' ' * attr.size })
       end
-      errors = inspect_fixture[:errors]
-      documents.each_value do |prefix|
-        assert errors.any? { |message| message.start_with?("#{prefix}: XML declaration has no encoding") }, errors.inspect
-      end
+      result = inspect_fixture
+      assert_empty result[:errors]
+      refute result[:hints].any? { |message| message.include?('XML declaration') }
     end
   end
 end
