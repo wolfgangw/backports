@@ -12,10 +12,12 @@ module DcpInspect
       FIELDS = %i[content aspect language territory audio resolution studio date facility].freeze
       AUDIO = %w[51 71 10 20 21 MOS IAB HI VI SL ATMOS AURO DTSX DBOX 61].freeze
       SUFFIX = /\A(?:(?:IOP|SMPTE)(?:-3D)?|i3D(?:-(?:gb|ngb))?|(?:OV|VF)(?:-\d+)?)\z/
+      OPEN_CAPTIONS = %w[OCAP OPNCAP].freeze
+      CAPTION_FLAGS = (OPEN_CAPTIONS + ['CCAP']).freeze
       # Naming claims that promise a reel track: the reference kind recorded
       # by CPL inspection and the CPL elements it stands for.
       TRACK_CLAIMS = {
-        'rendered subtitles' => { kind: :subtitle, elements: 'MainSubtitle' },
+        'subtitles rendered at playback' => { kind: :subtitle, elements: 'MainSubtitle' },
         'CCAP' => { kind: :caption, elements: 'ClosedCaption or MainClosedCaption' }
       }.freeze
       module_function
@@ -37,7 +39,7 @@ module DcpInspect
         return anchor[field] ? (field == :date ? 14 : 12) : -Float::INFINITY if anchor.key?(field)
         return -Float::INFINITY if anchor.values.any? || %w[SMPTE IOP VF].include?(token)
         pieces = token.split('-')
-        lang = pieces.size >= 2 && pieces.drop(1).any? { |p| %w[XX CCAP OCAP].include?(p) || language(p, true)[:mode] != 'unknown' }
+        lang = pieces.size >= 2 && pieces.drop(1).any? { |p| CAPTION_FLAGS.include?(p) || language(p, true)[:mode] != 'unknown' }
         territory = REGISTRY['territories'].key?(pieces.first) || token == 'OV' || token.match?(/\A[A-Z]{2,3}-(?:TD|TL|NR)\z/)
         audio = pieces.any? { |p| AUDIO.include?(p) } || token.match?(/\A(?:IMAX\d+|\d+[Cc][Hh])\z/)
         case field
@@ -48,6 +50,32 @@ module DcpInspect
           return 8 if REGISTRY[field == :studio ? 'studios' : 'facilities'].key?(token)
           lang || audio || token == 'OV' ? -Float::INFINITY : 1
         end
+      end
+
+      def language_parts(token)
+        codes = token.to_s.split('-', -1)
+        audio = codes.shift
+        flags = []
+        flags << codes.pop while CAPTION_FLAGS.include?(codes.last)
+        [audio, codes, flags.reverse]
+      end
+
+      # A territory code can also be an audio language. Prefer a complete
+      # language pair between aspect and audio, preserving territory suffixes.
+      def field_score(field, tokens, index)
+        token = tokens[index]
+        points = score(field, token)
+        return points unless field == :language && index.positive? && tokens[index + 1]
+        return points unless points.finite? && points == score(:territory, token)
+        return points unless score(:aspect, tokens[index - 1]).finite? && score(:audio, tokens[index + 1]).finite?
+
+        audio, subtitles = language_parts(token)
+        return points unless REGISTRY['languages'].key?(audio)
+        return points if subtitles.size == 1 && %w[TD TL NR].include?(subtitles.first)
+
+        return points if subtitles.empty? || subtitles.any? { |code| language(code, true)[:mode] == 'unknown' }
+
+        points + 1
       end
 
       def parse(value)
@@ -76,7 +104,7 @@ module DcpInspect
             choices = [scores[i][j]]
             choices << -3 + scores[i + 1][j] if i < n
             choices << -4 + scores[i][j + 1] if j < m
-            choices << score(FIELDS[i], tokens[j]) + scores[i + 1][j + 1] if i < n && j < m
+            choices << field_score(FIELDS[i], tokens, j) + scores[i + 1][j + 1] if i < n && j < m
             scores[i][j] = choices.max
           end
         end
@@ -88,7 +116,7 @@ module DcpInspect
             possibilities[i] |= [nil]; visit.call(i + 1, j)
           end
           visit.call(i, j + 1) if j < m && scores[i][j] == -4 + scores[i][j + 1]
-          if i < n && j < m && scores[i][j] == score(FIELDS[i], tokens[j]) + scores[i + 1][j + 1]
+          if i < n && j < m && scores[i][j] == field_score(FIELDS[i], tokens, j) + scores[i + 1][j + 1]
             possibilities[i] |= [j]; used[j] = true; visit.call(i + 1, j + 1)
           end
         end
@@ -117,10 +145,10 @@ module DcpInspect
         result[:frame_rate] = modifiers.find { |t| %w[25 30 48 50 60 96 100 120].include?(t) }&.to_i
         result[:resolution] = fields[:resolution] == '48' ? '2K' : fields[:resolution]
         result[:frame_rate] ||= 48 if fields[:resolution] == '48'
-        languages = fields[:language].to_s.split('-')
-        result[:audio_language] = language(languages.first)
-        result[:subtitles] = languages.drop(1).reject { |t| %w[CCAP OCAP].include?(t) }.map { |t| language(t, true) }
-        result[:caption_flags] = languages & %w[CCAP OCAP]
+        audio, subtitles, flags = language_parts(fields[:language])
+        result[:audio_language] = language(audio)
+        result[:caption_flags] = flags
+        result[:subtitles] = subtitles.map { |code| language(code, true) }
         result[:audio] = fields[:audio].to_s.split('-')
         modifiers.each do |token|
           known = %w[Temp Pre Final 2D 3D 25 30 48 50 60 96 100 120 DVis HDR1 EC EPIQ ALT InfV RedBand].include?(token) || token.match?(/\A\d+fl\z/)
@@ -160,17 +188,21 @@ module DcpInspect
       # What a title says about each TRACK_CLAIMS entry: true (claimed),
       # false (ruled out) or absent (unknown, so not comparable).
       def track_claims(title)
-        # Read the flags from the raw name: caption_flags is empty whenever the
-        # parser cannot place the language field (UK-EN also scores as territory).
-        naming = title[:raw].delete_prefix(title[:fields][:title].to_s)
-        flags = naming.split(/[_-]/) & %w[CCAP OCAP]
-        claims = { 'CCAP' => flags.include?('CCAP') }
-        return claims unless title[:fields][:language]
+        return {} unless title[:fields][:language] && title[:audio_language][:mode] != 'unknown'
+
+        flags = title[:caption_flags]
         modes = title[:subtitles].map { |subtitle| subtitle[:mode] }
+        return {} if modes.include?('unknown') || flags.uniq.size != flags.size
+        return {} if modes.include?('none') && modes.size > 1
+
+        claims = { 'CCAP' => flags.include?('CCAP') }
+        # A language alongside CCAP may identify the captions. Open captions
+        # can be burned in or supplied as a MainSubtitle track.
         rendered = modes.include?('rendered')
-        # Next to CCAP a language may name the captions; OCAP may be burnt in.
-        unknown = modes.include?('unknown') || flags.include?(rendered ? 'CCAP' : 'OCAP')
-        claims['rendered subtitles'] = rendered unless unknown
+        return claims if modes.empty? || (rendered && claims['CCAP'])
+        return claims if !rendered && flags.intersect?(OPEN_CAPTIONS)
+
+        claims['subtitles rendered at playback'] = rendered
         claims
       end
 
