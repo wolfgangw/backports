@@ -100,7 +100,29 @@ class ContentTitleTest < Minitest::Test
     assert_empty Parser.compare(Parser.parse(title.sub('UK-EN', 'UK-EN-CCAP')), { tracks: %i[picture sound caption] })
   end
 
-  def test_track_mismatch_is_a_hint_for_closed_captions_in_any_namespace
+  def test_closed_caption_evidence_requires_the_right_cpl_element_and_namespace
+    smpte = 'http://www.smpte-ra.org/schemas/429-12/2008/TT'
+    interop = 'http://www.digicine.com/PROTO-ASDCP-CC-CPL-20070926#'
+    [[V::Smpte_cpl, 'ClosedCaption', smpte, true],
+     [V::Interop_cpl, 'MainClosedCaption', interop, true],
+     [V::Smpte_cpl, 'ClosedCaption', 'urn:other', false],
+     [V::Interop_cpl, 'MainClosedCaption', 'urn:other', false],
+     [V::Smpte_cpl, 'MainClosedCaption', interop, false],
+     [V::Interop_cpl, 'ClosedCaption', smpte, false],
+     [V::Smpte_cpl, 'MainCaption', smpte, false]].each do |cpl, kind, namespace, expected|
+      with_inspection_fixture do
+        caption = reference("cc:#{kind}", 6).sub(">", %Q{ xmlns:cc="#{namespace}">})
+        write_cpl(namespace: cpl, reels: [reference('MainPicture', 4) + reference('MainSound', 5) + caption])
+        path = File.join(@directory, 'CPL.xml')
+        File.write(path, File.read(path).sub('Metadata test', NAME))
+        write_package
+        result = inspect_fixture
+        assert_equal expected, result[:hints].any? { |m| m.include?('does not claim CCAP') }, [cpl, kind, namespace].inspect
+      end
+    end
+  end
+
+  def test_interop_closed_caption_mismatch_is_a_naming_hint
     with_inspection_fixture do
       caption = reference('cc:MainClosedCaption', 6).sub('<cc:MainClosedCaption>',
         '<cc:MainClosedCaption xmlns:cc="http://www.digicine.com/PROTO-ASDCP-CC-CPL-20070926#">')

@@ -1568,8 +1568,10 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
         reels_references[ index ][ :sound ] = true
       when 'MainSubtitle'
         reels_references[ index ][ :subtitle ] = true if asset.namespace&.href == cpl_ns
-      when 'ClosedCaption', 'MainClosedCaption' # SMPTE ST 429-12, Interop extension
-        reels_references[ index ][ :caption ] = true
+      when 'ClosedCaption', 'MainClosedCaption'
+        if MStr::Closed_caption_elements[cpl_ns] == [asset.node_name, asset.namespace&.href]
+          reels_references[index][:caption] = true
+        end
       end
 
       # Build a flag collection for naming convention checks: is_stereoscopic?
