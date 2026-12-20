@@ -255,6 +255,15 @@ simultaneously active/rendered object counts. Audio payload coding and full
 application-profile conformance are not validated; unknown elements are reported
 as partial coverage. Encrypted essence is explicitly unchecked.
 
+An Info line below the composition summary counts IAB preambles matching the
+mono PCM monitoring format (19.2 kHz, 16-bit little-endian). Each reel's
+AuxData EntryPoint and Duration select the frames counted, including repeated
+uses of a track. Recognition requires prefix `11 01 0E` or `11 01 02` and
+exactly one frame's worth of samples at the IAFrame rate. This identifies the
+format only. It does not verify audibility, programme content or synchronisation.
+ST 2098-2:2022 §§8.1.2–3 permits an empty payload and leaves its contents
+unspecified. Empty and unrecognised payloads generate no findings.
+
 Repeated JPEG2000 and IAB findings are reported once per referenced track file,
 with the number of occurrences (`Nx`) and the first and last affected MXF
 codestream/frame, counted from 1 within the track file. Track-wide findings,

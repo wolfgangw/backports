@@ -102,6 +102,42 @@ class MediaInspectionTest < Minitest::Test
       assert_equal({ min: 1, max: 1 }, check.details[:data][:objects])
       assert_equal({ min: 1, max: 1 }, check.details[:data][:beds])
       assert_includes check.message, 'audio payloads and profiles unchecked'
+      refute result[:info].any? { |line| line.include?('IAB preambles') }
+    end
+  end
+
+  def test_reference_info_counts_only_played_iab_frames_on_each_use_of_a_track
+    with_inspection_fixture do
+      picture_track
+      packet = ->(payload) { klv(Mxf::ATMOS + "\x01".b, iab_frame(preamble: payload)) }
+      match = packet.call("\x11\x01\x0e".b + "\0" * 1600)
+      frames = Array.new(240, packet.call('unknown'))
+      frames[24, 120] = [match] * 120
+      File.binwrite(File.join(@directory, 'iab.mxf'), mxf(*frames))
+      @metadata['iab.mxf'] = { 'EssenceType' => V::Atmos, 'Label Set Type' => 'SMPTE',
+        'EncryptedEssence' => 'No', 'AssetUUID' => fixture_uuid(6), 'EditRate' => '24/1', 'ContainerDuration' => '240' }
+      reel = lambda do |entry|
+        reference('MainPicture', 4, duration: '120') + reference('MainSound', 5, duration: '120') +
+          reference('AuxData', 6, duration: '120', entry: entry.to_s)
+      end
+      inspect_reels = lambda do |*entries|
+        write_cpl(reels: entries.map(&reel))
+        write_package(assets: [[3, 'CPL.xml', 'text/xml;asdcpKind=CPL'], [4, 'picture.mxf', 'application/x-smpte-mxf;asdcpKind=Picture'],
+          [5, 'sound.mxf', 'application/x-smpte-mxf;asdcpKind=Sound'], [6, 'iab.mxf', 'application/mxf']])
+        inspect_fixture('--nj')
+      end
+      result = inspect_reels.call(24, 72)
+      composition = result[:inspection_run].compositions.values.first
+      check = composition.checks.find { |entry| entry.kind == :iab_reference }
+      assert_equal :info, check.status
+      assert_includes check.message, '192 of 240 composition frames'
+      assert_equal 192, composition.summary_details.dig(:sound, :iab_reference, :frames)
+      assert_equal 19_200, check.details[:sample_rate]
+      assert_equal check.message, result[:info][result[:info].index { |line| line.include?('Composition summary:') } + 1]
+      refute (result[:errors] + result[:hints]).any? { |line| line.include?('IAB preambles') }
+      assert inspect_reels.call(24)[:info].any? { |line| line.include?('all 120 composition frames') }
+      @metadata['iab.mxf']['EncryptedEssence'] = 'Yes'
+      refute inspect_reels.call(24)[:info].any? { |line| line.include?('IAB preambles') }
     end
   end
 

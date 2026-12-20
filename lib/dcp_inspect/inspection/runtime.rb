@@ -1535,6 +1535,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
   composition_sound_channel_counts = Array.new
   composition_sound_tracks = []
   composition_immersive_ids = []
+  iab_reference_frames = 0
   observed_encrypted_assets = []
   supplemental_refs = { :main_picture => 0, :main_sound => 0, :main_subtitle => 0, :main_caption => 0, :aux_data => 0 }
 
@@ -1686,6 +1687,12 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
               if edit_rate && asset_edit_rate && edit_rate != asset_edit_rate
                 errors << "#{cpl_reel}: #{asset.node_name} EditRate #{edit_rate} does not match asset EditRate #{asset_edit_rate} ❌"
                 cpl_errors = true
+              end
+              # Count each playback of the cached track using AuxData's own trim.
+              flags = media_result&.dig(:reference_frames)
+              if flags && timing_valid && asset_edit_rate == edit_rate && entry_point + duration <= flags.size &&
+                  asset.node_name == 'AuxData' && asset_node_names.count('AuxData') == 1
+                iab_reference_frames += flags.byteslice(entry_point, duration).count('1')
               end
               if %w[MainPicture MainStereoscopicPicture].include?(asset.node_name)
                 PictureRates.findings(meta, composition_type: cpl_type,
@@ -2469,6 +2476,15 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
   composition_summaries << composition_summary
   composition_summary_line = composition_summary_oneliner( composition_summary )
   report << composition_summary_line
+  if timing_complete && composition_edit_rate && iab_reference_frames.positive?
+    coverage = iab_reference_frames == total_duration ? "all #{total_duration}" : "#{iab_reference_frames} of #{total_duration}"
+    message = "CPL #{cpl_id}: IAB preambles: mono PCM reference signal format detected in #{coverage} composition frames (19.2 kHz, 16-bit)"
+    reference = { frames: iab_reference_frames, composition_frames: total_duration,
+      sample_rate: Iab::REFERENCE_RATE, bits: 16, channels: 1, text: message }
+    composition_summary[:sound][:iab_reference] = reference
+    report << message
+    inspection_run.add_check(cpl_model, :iab_reference, :info, message, reference) if cpl_model
+  end
   cpl_model.summary_details = composition_summary if cpl_model
   cpl_model.summary = composition_summary_line.sub( /^CPL #{ cpl_id }(?: \([^)]+\))?: Composition summary: /, '' ) if cpl_model
 

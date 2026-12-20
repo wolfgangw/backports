@@ -61,9 +61,9 @@ module MediaFixture
     iab_element(16, bits.bytes)
   end
 
-  def iab_frame(elements = [iab_bed, iab_object(1)])
-    body = [1, 0x10, elements.size, elements.size].pack('C*') + elements.join
+  def iab_frame(elements = [iab_bed, iab_object(1)], preamble: ''.b, rate_code: 0)
+    body = [1, 0x10 | rate_code, elements.size, elements.size].pack('C*') + elements.join
     frame = iab_element(8, body)
-    [1, 0, 2, frame.size].pack('CNCN') + frame
+    [1, preamble.bytesize].pack('CN') + preamble + [2, frame.size].pack('CN') + frame
   end
 end

@@ -20,6 +20,25 @@ class MediaHeadersTest < Minitest::Test
     end
   end
 
+  def test_iab_reference_pcm_requires_known_prefix_and_exact_frame_length
+    current = "\x11\x01\x0e".b
+    legacy = "\x11\x01\x02".b
+    pcm = "\0" * 1600
+    parse = lambda do |payload, rate_code = 0|
+      bytes = iab_frame([], preamble: payload, rate_code: rate_code)
+      frame = Iab::Frame.new(StringIO.new(bytes), 0, bytes.size)
+      assert_empty frame.errors
+      frame.reference_pcm?
+    end
+    assert parse.call(current + pcm)
+    assert parse.call(legacy + pcm)
+    assert parse.call(current + "\0" * 800, 3) # 48 fps
+    refute parse.call(current + pcm, 3)
+    ['', 'X', 'XY', 'XYZ' + pcm, current, current + pcm.chop, current + pcm + 'X'].each do |payload|
+      refute parse.call(payload)
+    end
+  end
+
   def test_iab_beds_objects_and_nested_definitions_are_distinct
     bytes = iab_frame([iab_bed, iab_object(1, children: [iab_object(2)])])
     frame = Iab::Frame.new(StringIO.new(bytes), 0, bytes.size)
