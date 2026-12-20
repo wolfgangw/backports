@@ -153,6 +153,15 @@ Detailed findings and resource summaries appear in composition `subtitles`
 check details; subtitle errors make composition validation fail independently
 of asset completeness.
 
+A `open_captions` Hint invites review when at least three and more than 4%
+of the inspected MainSubtitle Text elements have matching outer `[]`, `()`
+or `//` around nonblank text. Both counts use cues overlapping the CPL playback
+window for each reference. The three excerpts sample matching elements in
+composition order at 25%, 50% and 75%, with positions at first visibility.
+The report discloses incomplete coverage. Punctuation alone cannot establish
+caption intent. This check is independent of ContentTitleText and does not
+affect validation.
+
 Interop resources resolve by their exact relative URI and must be listed in the
 inspection dictionary. SMPTE XML and ancillary resources are extracted with
 `asdcp-unwrap` into a private temporary directory, removed after inspection or
