@@ -226,4 +226,51 @@ class SubtitleInspectionTest < Minitest::Test
       assert found.any? { |f| f[:severity] == :error && f[:message].include?('UTF-8 is required') }, found.inspect
     end
   end
+
+  def test_bracketed_main_subtitle_text_prompts_a_review_hint
+    with_inspection_fixture do
+      texts = ['[door slams]', 'Hello', '(LAUGHS)', '<Font Italic="yes">/</Font>music<Font Italic="yes">/</Font>']
+      spots = texts.each_with_index.map do |text, index|
+        "<Subtitle SpotNumber='#{index + 1}' TimeIn='00:00:0#{index + 1}:000' TimeOut='00:00:0#{index + 1}:200'><Text>#{text}</Text></Subtitle>"
+      end.join
+      File.write(File.join(@directory, 'subtitle.xml'), "<DCSubtitle><SubtitleID>#{fixture_uuid(6)}</SubtitleID><ReelNumber>1</ReelNumber><Language>English</Language>#{spots}</DCSubtitle>")
+      write_cpl(reels: [reference('MainPicture', 4) + reference('MainSound', 5) + reference('MainSubtitle', 6)])
+      write_package(assets: [[3, 'CPL.xml', 'text/xml;asdcpKind=CPL'], [4, 'picture.mxf', 'application/x-smpte-mxf;asdcpKind=Picture'], [5, 'sound.mxf', 'application/x-smpte-mxf;asdcpKind=Sound'], [6, 'subtitle.xml', 'text/xml;asdcpKind=Subtitle']])
+      result = inspect_fixture
+      assert_empty result[:errors]
+      refute result[:info].any? { |message| message.include?('open captions') }
+      hint = result[:hints].find { |message| message.include?('This may indicate open captions') }
+      assert_includes hint, '3 of 4 Text elements (75.0%)'
+      assert_includes hint, '50%: reel 1 at 00:00:03:00, composition position 00:00:03:00: "(LAUGHS)"'
+      assert_includes hint, '75%: reel 1 at 00:00:04:00, composition position 00:00:04:00: "/music/"'
+      check = result[:inspection_run].compositions.values.first.checks.find { |c| c.kind == :open_captions }
+      assert_equal :hint, check.status
+      assert_equal 3, check.details[:bracketed]
+    end
+  end
+
+  def test_caption_samples_follow_each_reels_trim_and_exclude_foreign_main_subtitle
+    with_inspection_fixture do
+      # Reuse the track in two 5 s reels. The cue at 4 s crosses the second
+      # reel's entry at 5 s. A third, foreign-namespace reference must not count.
+      spots = [[0, 1, '[outside]'], [2, 3, 'Dialogue'], [4, 6, '[music]'], [7, 8, '(laughs)']].map.with_index do |(start, finish, text), index|
+        "<Subtitle SpotNumber='#{index + 1}' TimeIn='00:00:0#{start}:000' TimeOut='00:00:0#{finish}:000'><Text>#{text}</Text></Subtitle>"
+      end.join
+      File.write(File.join(@directory, 'subtitle.xml'), "<DCSubtitle><SubtitleID>#{fixture_uuid(6)}</SubtitleID><ReelNumber>1</ReelNumber><Language>English</Language>#{spots}</DCSubtitle>")
+      base = reference('MainPicture', 4, duration: '120') + reference('MainSound', 5, duration: '120')
+      sub = ->(entry) { reference('MainSubtitle', 6, duration: '120', entry: entry) }
+      foreign = sub.call(0).sub('<MainSubtitle>', '<x:MainSubtitle xmlns:x="urn:other">').sub('</MainSubtitle>', '</x:MainSubtitle>')
+      missing = reference('MainSubtitle', 7, duration: '120')
+      write_cpl(reels: [base + sub.call(24), base + sub.call(120), base + foreign, base + missing])
+      write_package(assets: [[3, 'CPL.xml', 'text/xml;asdcpKind=CPL'], [4, 'picture.mxf', 'application/x-smpte-mxf;asdcpKind=Picture'],
+        [5, 'sound.mxf', 'application/x-smpte-mxf;asdcpKind=Sound'], [6, 'subtitle.xml', 'text/xml;asdcpKind=Subtitle']])
+      result = inspect_fixture
+      checks = result[:inspection_run].compositions.values.first.checks
+      caption = checks.find { |c| c.kind == :open_captions }
+      assert_equal [3, 4], caption.details.values_at(:bracketed, :texts)
+      assert_includes caption.message, 'Inspected 2 of 3 MainSubtitle references'
+      assert_includes caption.message, '50%: reel 2 at 00:00:00:00, composition position 00:00:05:00: "[music]"'
+      refute_includes checks.map(&:details).inspect, '[outside]'
+    end
+  end
 end

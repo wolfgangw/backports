@@ -1538,6 +1538,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
   iab_reference_frames = 0
   observed_encrypted_assets = []
   supplemental_refs = { :main_picture => 0, :main_sound => 0, :main_subtitle => 0, :main_caption => 0, :aux_data => 0 }
+  main_subtitle_tracks = []
 
   sound_windows = Array.new(reels.size) { [] }
   reels.each_with_index do |reel, index|
@@ -1650,6 +1651,16 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
         durations << duration
       end
       edit_rates << edit_rate
+
+      # Register even unavailable references so coverage includes missing/encrypted reels.
+      caption_track = nil
+      if asset.node_name == 'MainSubtitle' && asset.namespace&.href == cpl_ns
+        if timing_valid
+          caption_track = OpenCaptions::Track.new(reel: reel_no, origin: timing_complete ? total_seconds : nil,
+            edit_rate: edit_rate, entry_point: entry_point, duration: duration)
+        end
+        main_subtitle_tracks << caption_track
+      end
 
       if dict
         if dict[ asset_id ]
@@ -1939,7 +1950,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
                   reel: reel_no, kind: asset.node_name, edit_rate: edit_rate,
                   intrinsic: intrinsic_duration, entry_point: entry_point, duration: duration,
                   pkl_id: context[:pkl_id], pkl_asset_ids: context[:pkl_asset_ids],
-                  resource_dict: context[:resource_dict]
+                  resource_dict: context[:resource_dict], caption_track: caption_track
                 }.merge(subtitle_picture))
                 failed = record_subtitle_findings(subtitle_result, "#{cpl_reel}: SMPTE timed text #{asset_id}", errors, hints, inspection_run, cpl_model)
                 cpl_errors ||= failed
@@ -1976,7 +1987,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
                   edit_rate: edit_rate, intrinsic: intrinsic_duration,
                   entry_point: entry_point, duration: duration,
                   pkl_id: context[:pkl_id], pkl_asset_ids: context[:pkl_asset_ids],
-                  resource_dict: context[:resource_dict]
+                  resource_dict: context[:resource_dict], caption_track: caption_track
                 }.merge(subtitle_picture), data: xml.source_bytes)
                 failed = record_subtitle_findings(subtitle_result, "#{cpl_reel}: DCSubtitle #{asset_id}", errors, hints, inspection_run, cpl_model)
                 cpl_errors ||= failed
@@ -2432,6 +2443,13 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
     if reels_without_subtitle.any? && reels_without_subtitle.size < reels_references.size
       hints << "CPL #{cpl_id}: MainSubtitle is not referenced in #{plural('Reel', reels_without_subtitle)} #{reels_without_subtitle.join(', ')}. SMPTE RDD 52:2020 8.3.1 (Bv2.1) requires MainSubtitle on all reels if present on any reel"
     end
+  end
+
+  # MainSubtitle may carry open captions. Punctuation alone cannot establish intent.
+  if (caption_finding = OpenCaptions.finding(main_subtitle_tracks, composition_edit_rate))
+    message = "CPL #{cpl_id}: #{caption_finding[:message]}"
+    hints << message
+    inspection_run.add_check(cpl_model, :open_captions, :hint, message, caption_finding) if cpl_model
   end
 
   # Fire off a hint wrt Interop composition and non-24 fps composition edit rate
