@@ -80,7 +80,7 @@ module DcpInspect
         @full_log << text if @full_log
       end
       def outbound_colored( text, color )
-        printf "%s %s\n", @prefix, colored( text, color )
+        @io.printf "%s %s\n", @prefix, colored( text, color )
       end
       def colored( text, color )
         "\033[#{ color }m#{ text }\033[0m"

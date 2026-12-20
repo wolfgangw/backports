@@ -2,11 +2,51 @@
 require 'minitest/autorun'
 require 'pty'
 require 'io/console'
+require 'json'
+require 'open3'
 require 'timeout'
 require_relative 'support/cli_environment'
 
 class TFSApplicationTest < Minitest::Test
   include CLIEnvironment
+
+  def test_stdout_model_fallback_keeps_log_messages_out_of_json
+    with_cli_environment do |directory, environment|
+      output, messages, status = Open3.capture3(environment, RbConfig.ruby, File.expand_path('../dcp_inspect', __dir__),
+        '--nh', '--na', '--tfs', '--dump-model', '-', directory)
+      assert status.success?, messages
+      assert_equal directory, JSON.parse(output).fetch('root_path')
+      assert_includes messages, '--tfs disabled'
+    end
+  end
+
+  def test_completed_dashboard_shows_exports_filters_and_quits_directly
+    with_cli_environment do |directory, environment|
+      result = File.join(directory, 'report.json')
+      status = nil
+      PTY.spawn(environment, RbConfig.ruby, File.expand_path('../dcp_inspect', __dir__),
+                '--nh', '--na', '--tfs', '--dump-result', result, directory) do |reader, writer, pid|
+        begin
+          reader.winsize = [32, 132]
+          read_until(reader, 'q: leave')
+          writer.write('i')
+          read_until(reader, 'Findings [info]')
+          reader.winsize = [12, 118]
+          assert_includes read_until(reader, 'report.json'), 'Result JSON'
+          writer.write('q')
+          read_until(reader, "\e[?1049l")
+          _, status = Timeout.timeout(5) { Process.waitpid2(pid) }
+          assert status.success?
+          assert_empty JSON.parse(File.read(result)).fetch('errors')
+        ensure
+          unless status
+            Process.kill('KILL', pid) rescue nil
+            Process.waitpid(pid) rescue nil
+          end
+        end
+      end
+    end
+  end
 
   def test_fatal_error_survives_alternate_screen_restoration
     with_cli_environment do |directory, environment|
