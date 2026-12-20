@@ -186,4 +186,30 @@ class TFSReviewTest < Minitest::Test
       assert_equal(subject == subtitle, related.include?('missing PNG'))
     end
   end
+
+  def test_expanded_tree_only_formats_visible_assets_and_keeps_hash_labels
+    am = @run.assetmap('am', base: '/inspection', path: 'ASSETMAP')
+    200.times do |index|
+      asset = @run.asset("png-#{index}", assetmap_id: am.id, assetmap_path: format('%03d.png', index))
+      asset.hash_status = 'skipped PNG (--np)'
+    end
+    calls = 0
+    @ui.define_singleton_method(:hash_state_label) { |asset| calls += 1; super(asset) }
+    @ui.finish(0)
+    @ui.instance_variable_set(:@size, [12, 45])
+    @ui.build_frame
+    @ui.send(:toggle_selected_package_or_assetmap)
+    assert_includes @ui.build_frame.join, 'skipped (--np)'
+    @ui.send(:navigate_focused_panel, 1000)
+    assert_match(/●.*png-199.*skipped \(--np\)/, @ui.build_frame.join)
+    assert_operator calls, :<=, 18
+  end
+
+  def test_unavailable_hash_and_unresolved_mapping_are_counted_separately
+    @picture.asset.hash_status = 'missing'
+    @sound.asset.hash_status = 'unchecked (unresolved mapping)'
+    assert_includes @ui.send(:metric_line), 'skipped 1  fail 1'
+    assert_includes @ui.send(:hash_state_label, @picture.asset), 'missing hash'
+    assert_includes @ui.send(:hash_state_label, @sound.asset), 'unchecked'
+  end
 end

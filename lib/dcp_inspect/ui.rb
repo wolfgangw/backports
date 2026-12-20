@@ -367,7 +367,7 @@ module DcpInspect
         end
         sync_findings_selection
         offset = panel_scroll_offset(focused_panel, content.size, available)
-        lines.concat fit_lines(content, width, available, offset, false)
+        lines.concat fit_lines(content, width, available, offset)
         lines << fit_line('', width) while lines.size < height - 1
         lines << fit_line(footer(width), width)
         lines
@@ -623,7 +623,7 @@ module DcpInspect
           STDOUT.flush
           @last_frame = frame
           @last_size = size
-          @last_render_at = now
+          @last_render_at = Time.now
         end
       end
 
@@ -679,8 +679,8 @@ module DcpInspect
         return '' unless @run
 
         counts = hash_status_counts
-        skipped = counts.sum { |key, count| key.start_with?('skipped') ? count : 0 }
-        failed = counts['mismatch'].to_i + counts['empty'].to_i
+        skipped = counts.sum { |key, count| key.start_with?('skipped', 'unchecked') ? count : 0 }
+        failed = counts.values_at('mismatch', 'empty', 'missing').sum
         groups = [
           "errors #{diagnostic_count(:error)}  hints #{diagnostic_count(:hint)}",
           "CPL #{@run.compositions.size}",
@@ -953,10 +953,14 @@ module DcpInspect
 
         remaining_assets.each_with_index do |asset, index|
           connector = index == remaining_assets.size - 1 ? '└' : '├'
-          left = "  │  #{ connector }─ #{ asset_role_label( asset ) } #{ short_id( asset.id ) }  #{ compact_path( asset.assetmap_path || asset.packing_list_path || asset.absolute_path ) }"
           remember_panel_row( :package_tree, :subject => asset )
           @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( asset )
-          lines << package_tree_row( left, asset, width )
+          # A subtitle PKL can have thousands of PNGs. Only format rows
+          # that will be displayed in this frame.
+          lines << lambda do
+            path = compact_path(asset.assetmap_path || asset.packing_list_path || asset.absolute_path)
+            package_tree_row("  │  #{connector}─ #{asset_role_label(asset)} #{short_id(asset.id)}  #{path}", asset, width)
+          end
         end
 
         lines
@@ -969,11 +973,10 @@ module DcpInspect
         end
         return left unless asset
 
-        right = [
-          hash_state_label( asset ),
-          size_label( asset.size_actual || asset.size_listed ).rjust( 9 ),
-          take_display( type_label( asset.type ), 18 ).ljust( 18 )
-        ].join( '  ' )
+        fields = [hash_state_label(asset)]
+        fields << size_label(asset.size_actual || asset.size_listed).rjust(9) if width >= 55
+        fields << take_display(type_label(asset.type), 18).ljust(18) if width >= 78
+        right = fields.join('  ')
         join_left_right( left, right, width )
       end
 
@@ -993,8 +996,11 @@ module DcpInspect
         when 'OK' then :ok
         when 'checking' then :accent
         when /\Askipped/, 'known' then :muted
+        when /\Aunchecked/ then :warn
         else :error
         end
+        state = 'unchecked' if state.start_with?('unchecked')
+        state = 'missing hash' if asset.hash_status == 'missing' && asset.present != false
         state = 'skipped (--np)' if state == 'skipped PNG (--np)'
         colorize( take_display( state, 15 ).rjust( 15 ), role )
       end
@@ -1009,6 +1015,7 @@ module DcpInspect
       end
 
       def focus_line(line)
+        line = line.call if line.respond_to?(:call)
         marked = line.sub(/\A[ ▶]/, '●')
         colorize(marked, :reverse)
       end
@@ -1302,7 +1309,7 @@ module DcpInspect
         title_text = take_display( title_text, inner )
         top = "╭#{ title_text }#{ '─' * [ inner - display_width( title_text ), 0 ].max }╮"
         bottom = "╰#{ '─' * inner }╯"
-        body = fit_lines( content, inner, available, scroll, false ).map { |line| "#{ colorize( '│', border_role ) }#{ fit_line( line, inner ) }#{ colorize( '│', border_role ) }" }
+        body = fit_lines( content, inner, available, scroll ).map { |line| "#{ colorize( '│', border_role ) }#{ line }#{ colorize( '│', border_role ) }" }
         body << "#{ colorize( '│', border_role ) }#{ fit_line( '', inner ) }#{ colorize( '│', border_role ) }" while body.size < available
         [ colorize( top, border_role ), *body, colorize( bottom, border_role ) ]
       end
@@ -1340,23 +1347,13 @@ module DcpInspect
         @panel_scroll_offsets[ panel_key ] = offset
       end
 
-      def fit_lines( lines, width, max_lines, offset = 0, mark_overflow = true )
-        normalized = Array( lines ).map { |line| line.to_s }
+      def fit_lines(lines, width, max_lines, offset = 0)
         return [] if max_lines <= 0
 
-        offset = offset.to_i.clamp( 0, [ normalized.size - max_lines, 0 ].max )
-        if normalized.size > max_lines
-          hidden_before = offset
-          hidden_after = [ normalized.size - offset - max_lines, 0 ].max
-          normalized = normalized.slice( offset, max_lines ) || []
-          marker_text = hidden_before > 0 && hidden_after > 0 ? "  ⋯ #{ hidden_before } above/#{ hidden_after } below" :
-                        hidden_before > 0 ? "  ⋯ #{ hidden_before } above" :
-                        "  ⋯ #{ hidden_after } more"
-          overflow_marker = colorize( marker_text, :muted )
-          visible_width = [ width - display_width( overflow_marker ), 1 ].max
-          normalized[ -1 ] = "#{ take_display( normalized[ -1 ], visible_width ).rstrip }#{ overflow_marker }" if mark_overflow
+        offset = offset.to_i.clamp(0, [lines.size - max_lines, 0].max)
+        lines.slice(offset, max_lines).map do |line|
+          fit_line(line.respond_to?(:call) ? line.call : line, width)
         end
-        normalized.map { |line| fit_line( line, width ) }
       end
 
       def fit_line( line, width )

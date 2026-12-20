@@ -68,7 +68,7 @@ class TFSFindingsTest < Minitest::Test
     assert_includes joined, 'Certificate details'
     assert lines.all? { |line| @renderer.send(:display_width, line) <= 38 }
     # The bottom row must remain readable even when earlier rows are hidden.
-    fitted = @renderer.send(:fit_lines, lines, 38, 5, lines.size - 5, false)
+    fitted = @renderer.send(:fit_lines, lines, 38, 5, lines.size - 5)
     assert_equal lines.last, fitted.last.rstrip
   end
 
