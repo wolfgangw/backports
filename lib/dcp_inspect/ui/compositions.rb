@@ -21,9 +21,9 @@ module DcpInspect
           prefix += @closed_sections[key] ? '▸ ' : '▾ ' if key
           prefix = '' if width <= display_width(prefix) + 3
           wrap_detail(text, width - display_width(prefix)).each_with_index do |part, index|
-            row = remember_panel_row(:compositions, subject: subject, toggle: key && :section, key: key)
+            remember_panel_row(:compositions, subject: subject, toggle: key && :section, key: key)
             indent = index.zero? ? prefix : ' ' * display_width(prefix)
-            lines << focus_line(indent + part, selected_panel_row?(:compositions, row))
+            lines << indent + part
           end
         end
 

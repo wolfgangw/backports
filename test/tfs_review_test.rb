@@ -131,4 +131,46 @@ class TFSReviewTest < Minitest::Test
     end
     refute_includes @ui.build_frame.join, '50%'
   end
+
+  def test_adaptive_layout_gives_unused_space_to_busy_panels
+    assert_equal [3, 3, 16], @ui.send(:vertical_panel_heights, 22, [1, 1, 60])
+    @ui.send(:focus_next_panel)
+    assert_equal [5, 7, 5], @ui.send(:vertical_panel_heights, 17, [20, 20, 20])
+    @ui.finish(7)
+    [14, 16, 24].product([51, 80, 120]).each do |height, width|
+      @ui.instance_variable_set(:@size, [height, width])
+      frame = @ui.build_frame
+      assert_equal height, frame.size
+      assert frame.all? { |line| @ui.send(:display_width, line) == width - 1 }
+      assert_includes frame.first, 'EXIT 7'
+      assert_includes frame[2], 'errors 0'
+    end
+  end
+
+  def test_cursor_survives_reflow_and_more_results_even_on_a_single_visible_row
+    @ui.finish(0)
+    @ui.send(:focus_next_panel)
+    @ui.build_frame
+    @ui.send(:toggle_selected_composition)
+    lines = @ui.send(:composition_lines, 10, 117)
+    @ui.send(:move_panel_row_selection, :compositions, lines.index { |line| line.include?('MainSound') })
+    @ui.build_frame
+    assert_same @sound, @ui.instance_variable_get(:@findings_subject)
+    @run.add_check(@cpl, :composition_audio, :info, 'A very long result ' * 10)
+    @run.composition('next', title: 'Second CPL')
+    @ui.instance_variable_set(:@size, [3, 45])
+    frame = @ui.build_frame
+    assert_match(/●.*MainSound/, frame[1])
+    assert_same @sound, @ui.instance_variable_get(:@findings_subject)
+    @ui.send(:navigate_focused_panel, 1000)
+    assert_includes @ui.build_frame[1], 'Second CPL'
+    @ui.instance_variable_set(:@size, [14, 75])
+    assert_match(/●.*Second CPL/, @ui.build_frame.join)
+  end
+
+  def test_small_audio_progress_includes_percentage
+    @ui.instance_variable_set(:@size, [8, 36])
+    @ui.progress('CPL cpl-id R1 MainSound: Audio analysis: 50% 00:15/00:30')
+    assert_includes @ui.build_frame[1], '50%  00:15/00:30'
+  end
 end

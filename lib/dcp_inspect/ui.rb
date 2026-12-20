@@ -129,56 +129,6 @@ module DcpInspect
       attr_reader :active
       attr_writer :asdcplib_version
 
-      class CollapsibleState
-        attr_accessor :compact_mode, :selected_index
-        attr_reader :expanded, :row_offsets
-
-        def initialize
-          @expanded = {}
-          @row_offsets = {}
-          @selected_index = 0
-          @compact_mode = false
-        end
-
-        def selected_item( items )
-          return nil if items.empty?
-
-          clamp_selection!( items.size )
-          items[ @selected_index ]
-        end
-
-        def move_selection( items, amount )
-          return nil if items.empty?
-
-          @selected_index = ( @selected_index + amount ).clamp( 0, items.size - 1 )
-          items[ @selected_index ]
-        end
-
-        def expanded?( key )
-          @expanded[ key ] == true
-        end
-
-        def toggle( key )
-          @expanded[ key ] = ! expanded?( key )
-        end
-
-        def reset_row_offsets
-          @row_offsets = {}
-        end
-
-        def set_row_offset( key, offset )
-          @row_offsets[ key ] = offset
-        end
-
-        def row_offset( key )
-          @row_offsets[ key ]
-        end
-
-        def clamp_selection!( count )
-          @selected_index = @selected_index.clamp( 0, [ count - 1, 0 ].max )
-        end
-      end
-
       def initialize( options )
         @options = options
         @run = nil
@@ -195,8 +145,6 @@ module DcpInspect
         @audio_progress = nil
         @current_hash_asset = nil
         @current_subject = nil
-        @recent_package_paths = []
-        @recent_composition_ids = []
         @diagnostics = []
         @filter = :all
         @result_paths = []
@@ -214,8 +162,7 @@ module DcpInspect
         @panel_row_actions = Hash.new { |hash, key| hash[ key ] = [] }
         @collapsed_assetmaps = {}
         @closed_sections = {}
-        @collapsible_states = Hash.new { |hash, key| hash[ key ] = CollapsibleState.new }
-        @selected_am_index = 0
+        @expanded = Hash.new { |hash, panel| hash[panel] = {} }
         @confirm_quit = false
         @cancel_requested = false
         @quit_requested = false
@@ -257,7 +204,6 @@ module DcpInspect
 
       def model_event( event )
         @current_subject = event.subject
-        remember_current_panel_items
         case event.kind
         when :assetmap
           @phase = 'Discovery'
@@ -287,7 +233,6 @@ module DcpInspect
         @phase = phase
         @activity = phase
         @progress = @audio_progress = nil
-        remember_current_panel_items
         render
         yield
       ensure
@@ -368,40 +313,52 @@ module DcpInspect
         height, terminal_width = console_size
         height = [ height, 1 ].max
         width = [ terminal_width - 1, 1 ].max
-        return compact_frame(height, width) if height < (@finished_at ? 12 : 19) || width < 50
+        return compact_frame(height, width) if height < (@finished_at ? 14 : 21) || width < 50
 
-        lines = []
-        lines.concat header_lines( width )
-        lines.concat now_panel( width ) unless @finished_at
-
-        body_height = [ height - lines.size - 1, 0 ].max
-        max_panel_height = [ ( height * 0.30 ).floor, 3 ].max
-        package_height, composition_height, summary_height = vertical_panel_heights( body_height, max_panel_height )
-
-        package_body_height = [ package_height - 2, 1 ].max
-        composition_body_height = [ composition_height - 2, 1 ].max
-        lines.concat panel( 'Package Tree', structure_lines( package_body_height, [ width - 2, 1 ].max ), width, package_height, :package_tree )
-        lines.concat panel( 'Compositions', composition_lines( composition_body_height, [ width - 2, 1 ].max ), width, composition_height, :compositions )
-        lines.concat panel( findings_title, findings_lines( [width - 2, 1].max ), width, summary_height, :findings )
-
-        lines = lines.first( height - 1 )
-        lines << fit_line( '', width ) while lines.size < height - 1
-        lines << (@finished_at ? 'Press q to leave dashboard | Tab: panel' : 'Tab: panel | q: quit inspection')
-        lines << fit_line( '', width ) while lines.size < height
-        lines.map { |line| fit_line( line, width ) }
+        lines = header_lines(width)
+        lines.concat now_panel(width) unless @finished_at
+        contents = [structure_lines(nil, width - 2), composition_lines(nil, width - 2), findings_lines(width - 2)]
+        heights = vertical_panel_heights(height - lines.size - 1, contents.map(&:size))
+        @focusable_panels.each_with_index do |key, index|
+          lines.concat panel(panel_name(key), contents[index], width, heights[index], key)
+        end
+        lines << footer(width)
+        lines.map { |line| fit_line(line, width) }
       end
 
       private
 
-      # On small terminals, dedicate the body to the selected panel. Tab still
-      # reaches every panel instead of silently dropping the lower panels.
+      def panel_name(key)
+        { package_tree: 'Package Tree', compositions: 'Compositions', findings: findings_title }.fetch(key)
+      end
+
+      def footer(width)
+        action = focused_panel == :findings ? 'a: all  e: errors  h: hints  i: info  s: signatures' : 'Enter: expand/collapse'
+        quit = @finished_at ? 'q: leave' : 'q: quit inspection'
+        ["Tab: panel  Shift-Tab: back  ↑↓ PgUp/PgDn  #{action}  #{quit}",
+         "Tab: panel  ↑↓  #{action}  q: quit",
+         "Tab: panel  ↑↓  #{focused_panel == :findings ? 'a/e/h/i/s' : 'Enter'}  q: quit",
+         'Tab  ↑↓  q: quit'].find { |text| display_width(text) <= width } || 'Tab q'
+      end
+
+      # On small terminals, dedicate the body to the selected panel.
       def compact_frame(height, width)
-        names = { package_tree: 'Package Tree', compositions: 'Compositions', findings: findings_title }
-        title = "#{names.fetch(focused_panel)} (#{@focused_panel_index + 1}/3) Tab: next"
         return [fit_line('Enlarge terminal (3 rows minimum)', width)] * height if height < 3
 
+        title = "#{panel_name(focused_panel)} (#{@focused_panel_index + 1}/3)"
         lines = [fit_line(title, width)]
-        lines << fit_line("#{@phase}: #{@activity}", width) if height >= 6
+        if height >= 6
+          activity = if @finished_at
+            "#{exit_label}  #{focused_panel == :findings ? @phase : findings_status_line}"
+          elsif @current_hash_asset
+            hash_progress_line(@current_hash_asset, width)
+          elsif @audio_progress
+            audio_progress_tfs_line(width, @audio_progress)
+          else
+            "#{@phase}  #{@progress || @activity}"
+          end
+          lines << fit_line(activity, width)
+        end
         available = height - lines.size - 1
         content = case focused_panel
         when :package_tree then structure_lines(available, width)
@@ -412,7 +369,7 @@ module DcpInspect
         offset = panel_scroll_offset(focused_panel, content.size, available)
         lines.concat fit_lines(content, width, available, offset, false)
         lines << fit_line('', width) while lines.size < height - 1
-        lines << fit_line(@finished_at ? 'Press q to leave dashboard' : 'q: quit inspection', width)
+        lines << fit_line(footer(width), width)
         lines
       end
 
@@ -420,27 +377,26 @@ module DcpInspect
         [ console_size[ 1 ] - 1, 1 ].max
       end
 
-      def vertical_panel_heights( body_height, max_panel_height )
-        return [ 0, 0, 0 ] if body_height <= 0
+      # One visible row per panel, then give focus twice the weight until
+      # each panel fits its contents. Leave any spare space under Findings.
+      def vertical_panel_heights(body_height, sizes)
+        heights = [3, 3, 3]
+        order = [@focused_panel_index, 0, 1, 2]
+        remaining = body_height - heights.sum
+        while remaining.positive?
+          order = order.select { |index| heights[index] - 2 < sizes[index] }
+          break if order.empty?
 
-        min_panel = 3
-        panels = [ 0, 0, 0 ]
-        if body_height >= min_panel * 3
-          panels[ 0 ] = [ max_panel_height, body_height - ( min_panel * 2 ) ].min
-          panels[ 0 ] = [ panels[ 0 ], min_panel ].max
-          panels[ 1 ] = [ max_panel_height, body_height - panels[ 0 ] - min_panel ].min
-          panels[ 1 ] = [ panels[ 1 ], min_panel ].max
-          panels[ 2 ] = body_height - panels[ 0 ] - panels[ 1 ]
-        else
-          remaining = body_height
-          3.times do |idx|
-            break if remaining < min_panel
+          order.each do |index|
+            next if heights[index] - 2 >= sizes[index]
 
-            panels[ idx ] = idx == 2 ? remaining : [ max_panel_height, remaining ].min
-            remaining -= panels[ idx ]
+            heights[index] += 1
+            remaining -= 1
+            break if remaining.zero?
           end
         end
-        panels
+        heights[2] += remaining
+        heights
       end
 
       def start_input_thread
@@ -577,12 +533,10 @@ module DcpInspect
       end
 
       def navigate_focused_panel( amount )
-        if focused_panel == :package_tree && collapsible_compact?( :package_tree )
-          move_panel_row_selection( :package_tree, amount )
-        elsif focused_panel == :compositions && collapsible_compact?( :compositions )
-          move_panel_row_selection( :compositions, amount )
+        if focused_panel == :findings
+          scroll_focused_panel(amount)
         else
-          scroll_focused_panel( amount )
+          move_panel_row_selection(focused_panel, amount)
         end
       end
 
@@ -591,61 +545,9 @@ module DcpInspect
         render( true )
       end
 
-      def select_previous_assetmap
-        assetmaps = visible_assetmaps
-        return if assetmaps.empty?
-
-        @selected_am_index = ( @selected_am_index - 1 ) % assetmaps.size
-        render( true )
-      end
-
-      def select_next_assetmap
-        assetmaps = visible_assetmaps
-        return if assetmaps.empty?
-
-        @selected_am_index = ( @selected_am_index + 1 ) % assetmaps.size
-        render( true )
-      end
-
       def toggle_selected_package_or_assetmap
-        if collapsible_compact?( :package_tree )
-          toggle_selected_package
-        else
-          toggle_selected_assetmap
-        end
-      end
-
-      def toggle_selected_package
-        toggle_selected_panel_row( :package_tree )
-        render( true )
-      end
-
-      def toggle_selected_assetmap
-        assetmaps = visible_assetmaps
-        return if assetmaps.empty?
-
-        @selected_am_index = @selected_am_index.clamp( 0, assetmaps.size - 1 )
-        am = assetmaps[ @selected_am_index ]
-        @collapsed_assetmaps[ am.id ] = assetmap_open?( am ) ? true : false
-        render( true )
-      end
-
-      def collapsible_state( panel_key )
-        @collapsible_states[ panel_key ]
-      end
-
-      def collapsible_compact?( panel_key )
-        collapsible_state( panel_key ).compact_mode
-      end
-
-      def navigate_collapsible_section( panel_key, items, amount )
-        state = collapsible_state( panel_key )
-        selected = state.move_selection( items, amount )
-        if selected
-          row = state.row_offset( yield( selected ) )
-          @panel_selected_rows[ panel_key ] = row if row
-        end
-        render( true )
+        toggle_selected_panel_row(:package_tree)
+        render(true)
       end
 
       def move_panel_row_selection( panel_key, amount )
@@ -661,7 +563,7 @@ module DcpInspect
 
         case action[ :toggle ]
         when :collapsible
-          collapsible_state( panel_key ).toggle( action[ :key ] ) if action[ :key ]
+          @expanded[panel_key][action[:key]] = !@expanded[panel_key][action[:key]]
         when :section
           @closed_sections[action[:key]] = !@closed_sections[action[:key]]
         when :assetmap
@@ -670,38 +572,29 @@ module DcpInspect
         end
       end
 
-      def toggle_collapsible_section( panel_key, items )
-        return unless collapsible_compact?( panel_key )
-
-        state = collapsible_state( panel_key )
-        selected = state.selected_item( items )
-        state.toggle( yield( selected ) ) if selected
+      def remember_panel_row(panel, action)
+        @panel_row_actions[panel] << action
       end
 
-      def selected_collapsible_item?( panel_key, items, item )
-        collapsible_state( panel_key ).selected_item( items ) == item
-      end
-
-      def collapsible_expanded?( panel_key, key )
-        collapsible_state( panel_key ).expanded?( key )
-      end
-
-      def reset_panel_rows( panel_key )
-        @panel_row_actions[ panel_key ] = []
-      end
-
-      def selected_panel_row?( panel_key, row )
-        focused_panel == panel_key && @panel_selected_rows[ panel_key ].to_i == row
-      end
-
-      def remember_panel_row( panel_key, action = {} )
-        @panel_row_actions[ panel_key ] << action
-        @panel_row_actions[ panel_key ].size - 1
-      end
-
-      def clamp_panel_row_selection!( panel_key )
-        max_index = [ @panel_row_actions[ panel_key ].size - 1, 0 ].max
-        @panel_selected_rows[ panel_key ] = @panel_selected_rows[ panel_key ].to_i.clamp( 0, max_index )
+      # Text wraps differently after resizing and new checks can insert rows
+      # above a selection. Retain the selected node and its continuation row.
+      def tree_lines(panel, visible_size)
+        previous = @panel_row_actions[panel]
+        row = @panel_selected_rows[panel]
+        selected = previous[row]
+        @panel_row_actions[panel] = []
+        @panel_cursor_rows.delete(panel)
+        lines = yield
+        actions = @panel_row_actions[panel]
+        if selected && actions[row] != selected && (first = actions.index(selected))
+          continuation = row - previous.index(selected)
+          row = first + [continuation, actions.rindex(selected) - first].min
+        end
+        row = @panel_selected_rows[panel] = row.clamp(0, [lines.size - 1, 0].max)
+        focused = focused_panel == panel
+        lines[row] = focus_line(lines[row]) if focused && lines[row]
+        ensure_panel_cursor_visible(panel, focused ? row : @panel_cursor_rows[panel], visible_size, lines.size)
+        lines
       end
 
       def render( force = false )
@@ -749,55 +642,58 @@ module DcpInspect
         result
       end
 
-      def header_lines( width )
-        elapsed = duration_label( ( @finished_at || Time.now ) - @started_at )
-        asdcplib = @asdcplib_version || '…'
-        ruby = RUBY_VERSION_PLATFORM
-        status = @exit_code.nil? ? colorize( 'RUNNING', :accent ) : colorize( @exit_code == DCP_OK ? 'OK' : "EXIT #{ @exit_code }", @exit_code == DCP_OK ? :ok : :error )
-        title = "#{APP_NAME} #{APP_VERSION}"
-        started = @started_at.strftime( '%Y-%m-%d %H:%M:%S' )
-        top = " #{ title }  asdcplib #{ asdcplib }  #{ ruby }"
-        right = "#{ status }  #{ elapsed }  started #{ started }"
-        metrics = [ scope_line, metric_line ].reject { |line| line.to_s.empty? }.join( '  ' )
-        [
-          fit_line( colorize( top, :title ) + fill_between( top, right, width ) + right, width ),
-          fit_line( colorize( metrics, :muted ), width )
-        ]
+      def exit_label
+        return colorize('RUNNING', :accent) if @exit_code.nil?
+
+        @exit_code == DCP_OK ? colorize('OK', :ok) : colorize("EXIT #{@exit_code}", :error)
       end
 
-      def fill_between( left, right, width )
-        space = width - display_width( left ) - display_width( right )
-        ' ' * [ space, 1 ].max
+      def header_lines(width)
+        elapsed = duration_label((@finished_at || Time.now) - @started_at)
+        right = "#{exit_label}  #{elapsed}"
+        left = "#{APP_NAME} #{APP_VERSION}"
+        ["asdcplib #{@asdcplib_version || '…'}", RUBY_VERSION_PLATFORM,
+         @started_at.strftime('started %Y-%m-%d %H:%M:%S')].each do |item|
+          break if display_width(left + item + right) + 4 > width
+
+          left += "  #{item}"
+        end
+        gap = ' ' * [width - display_width(left + right), 1].max
+        [colorize(left, :title) + gap + right, scope_line(width), colorize(metric_line(width), :muted)]
       end
 
-      def scope_line
-        return "phase #{@phase}  waiting for model" unless @run
+      def scope_line(width)
+        return "#{@phase}  waiting for model" unless @run
 
-        parts = [ "phase #{@phase}" ]
-        inspected = compact_path( @run.root_path || @root_path )
-        parts << "path #{ inspected.empty? ? '.' : inspected }"
-        package_size = package_total_size_label
-        parts << "size #{ package_size }" if package_size
-        parts.join( '  ' )
+        path = (@run.root_path || @root_path).to_s
+        prefix = "#{@phase}  "
+        available = width - display_width(prefix)
+        path = '…' + take_display(path.reverse, available - 1).reverse if display_width(path) > available
+        prefix + path
       end
 
-      def metric_line
+      def metric_line(width = nil)
         return '' unless @run
 
-        hash_counts = hash_status_counts
-        [
-          "packages #{@run.packages.size}",
-          "AM #{@run.assetmaps.size}",
-          "PKL #{@run.packing_lists.size}",
+        counts = hash_status_counts
+        skipped = counts.sum { |key, count| key.start_with?('skipped') ? count : 0 }
+        failed = counts['mismatch'].to_i + counts['empty'].to_i
+        groups = [
+          "errors #{diagnostic_count(:error)}  hints #{diagnostic_count(:hint)}",
           "CPL #{@run.compositions.size}",
-          "assets #{@run.assets.size}",
-          "hash OK #{hash_counts[ 'OK' ] || 0}",
-          "skipped #{hash_counts.sum { |key, count| key.start_with?('skipped') ? count : 0 }}",
-          "fail #{hash_counts[ 'mismatch' ].to_i + hash_counts[ 'empty' ].to_i}",
-          "errors #{diagnostic_count( :error )}",
-          "hints #{diagnostic_count( :hint )}",
-          "siginfo #{diagnostic_count( :siginfo )}"
-        ].join( '  ' )
+          "hash OK #{counts['OK'].to_i}  skipped #{skipped}  fail #{failed}",
+          "PKL #{@run.packing_lists.size}", "assets #{@run.assets.size}",
+          "AM #{@run.assetmaps.size}", "packages #{@run.packages.size}",
+          "siginfo #{diagnostic_count(:siginfo)}", package_total_size_label
+        ]
+        line = +''
+        groups.compact.each do |item|
+          next if width && display_width(line + item) + 2 > width
+
+          line << '  ' unless line.empty?
+          line << item
+        end
+        line
       end
 
       def now_panel( width )
@@ -822,7 +718,7 @@ module DcpInspect
           audio = @audio_progress
           lines << (audio ? audio_progress_tfs_line(width - 2, audio) : colorize(@progress || 'Waiting for next model update', :muted))
         end
-        panel( 'Now', lines, width, 7 )
+        panel('Now', lines, width, lines.size + 2)
       end
 
       def parse_hash_progress( text )
@@ -870,6 +766,8 @@ module DcpInspect
         percent = audio[ :percent ].to_i.clamp( 0, 100 )
         prefix = "#{ colorize( hash_spinner, :accent ) } "
         suffix = "#{ percent.to_s.rjust( 3 ) }%  #{ audio[ :current ] }/#{ audio[ :total ] }"
+        return "#{suffix}  #{audio[:label]}" if width < display_width(prefix + suffix) + 35
+
         label_width = [ width - display_width( prefix ) - 20 - display_width( suffix ) - 4, 12 ].max
         label = take_display( audio[ :label ], label_width )
         "#{ prefix }#{ colorize( label, :accent ) } #{ progress_bar( percent, 20 ) } #{ colorize( suffix, :muted ) }"
@@ -905,132 +803,46 @@ module DcpInspect
         return [ 'Waiting for inspection run' ] unless @run
         return [ @finished_at ? 'No packages found' : 'No packages discovered yet' ] if @run.packages.empty?
 
-        assetmaps = visible_assetmaps
-        @selected_am_index = 0 if assetmaps.empty?
-        @selected_am_index = @selected_am_index.clamp( 0, assetmaps.size - 1 ) unless assetmaps.empty?
-        packages = @run.packages
-        package_state = collapsible_state( :package_tree )
-        package_state.compact_mode = true
+        tree_lines(:package_tree, max_body_height) do
+          lines = []
+          @run.packages.each do |pkg|
+            remember_panel_row(:package_tree, toggle: :collapsible, key: pkg.base_path, subject: pkg)
+            open = @expanded[:package_tree][pkg.base_path]
+            current = current_package?(pkg)
+            @panel_cursor_rows[:package_tree] = lines.size if current
+            path = compact_path(pkg.base_path)
+            lines << "#{current ? '▶' : ' '} #{open ? '▾' : '▸'} #{path.empty? ? '.' : path}  #{pkg.assetmaps.size} AM"
+            next unless open
 
-        compact_package_tree_lines( packages, width || 100, package_state, max_body_height )
-      end
-
-      def expanded_package_tree_lines( packages, assetmaps, width )
-        lines = []
-        packages.each do |pkg|
-          lines << package_summary_line( pkg, false, false )
-          lines.concat package_detail_lines( pkg, assetmaps, width, false )
-        end
-        unlinked = @run.packing_lists.values.select { |pkl| pkl.assetmap.nil? }
-        if unlinked.any?
-          lines << colorize( 'Unlinked PackingLists', :warn )
-          unlinked.each { |pkl| lines << "  └─ PKL #{ status_token( pkl ) } #{ short_id( pkl.id ) }  #{ compact_path( pkl.path ) }" }
-        end
-        lines
-      end
-
-      def compact_package_tree_lines( packages, width, state, visible_size = nil )
-        state.reset_row_offsets
-        reset_panel_rows( :package_tree )
-        @panel_cursor_rows.delete( :package_tree )
-        lines = []
-        packages.each do |pkg|
-          state.set_row_offset( pkg.base_path, lines.size )
-          row = remember_panel_row( :package_tree, :toggle => :collapsible, :key => pkg.base_path, :subject => pkg )
-          selected = selected_panel_row?( :package_tree, row )
-          open = package_expanded?( pkg )
-          @panel_cursor_rows[ :package_tree ] = lines.size if current_package?( pkg )
-          lines << focus_line( package_summary_line( pkg, open, true, selected ), selected )
-          lines.concat package_detail_lines( pkg, visible_assetmaps, width, true, lines.size ) if open
-        end
-        clamp_panel_row_selection!( :package_tree )
-        row_to_show = focused_panel == :package_tree ? @panel_selected_rows[ :package_tree ] : @panel_cursor_rows[ :package_tree ]
-        ensure_panel_cursor_visible( :package_tree, row_to_show, visible_size, lines.size )
-        lines
-      end
-
-      def package_summary_line( pkg, open, compact, selected = false )
-        current = current_package?( pkg )
-        marker = selected ? colorize( '●', :accent ) : ( current ? colorize( '▶', :accent ) : ( compact ? ' ' : colorize( '▣', :accent ) ) )
-        toggle = compact ? ( open ? '▾' : '▸' ) : ''
-        path = compact_path( pkg.base_path )
-        "#{ marker }#{ compact ? ' ' + toggle : '' } #{ path.empty? ? '.' : path }  #{ pkg.assetmaps.size } AM"
-      end
-
-      def package_detail_lines( pkg, assetmaps, width, tree_mode, base_row = 0 )
-        lines = []
-        pkg.assetmaps.each do |am|
-          row = remember_panel_row( :package_tree, :toggle => :assetmap, :subject => am )
-          selected = tree_mode ? selected_panel_row?( :package_tree, row ) : focused_panel == :package_tree && assetmaps[ @selected_am_index ] == am
-          open = assetmap_open?( am ) || assetmap_contains_current_hash?( am )
-          marker = open ? '▾' : '▸'
-          if tree_mode
-            branch = current_package_tree_subject?( am ) ? "  ├#{ colorize( '▶', :accent )} " : '  ├─ '
-            am_line = "#{ branch }#{ marker } AM  #{ status_token( am ) } #{ short_id( am.id ) }  #{ compact_path( am.path ) }  #{ am.assets.size } asset#{ plural_suffix( am.assets.size ) }"
-          else
-            am_marker = current_package_tree_subject?( am ) ? "#{ colorize( '▶', :accent ) } " : '  '
-            am_line = "#{ am_marker }#{ marker } AM  #{ status_token( am ) } #{ short_id( am.id ) }  #{ compact_path( am.path ) }  #{ am.assets.size } asset#{ plural_suffix( am.assets.size ) }"
+            pkg.assetmaps.each do |am|
+              remember_panel_row(:package_tree, toggle: :assetmap, subject: am)
+              open_am = assetmap_open?(am)
+              current = current_package_tree_subject?(am)
+              @panel_cursor_rows[:package_tree] = lines.size if current
+              lines << "  ├#{current ? '▶' : '─'} #{open_am ? '▾' : '▸'} AM  #{status_token(am)} #{short_id(am.id)}  #{compact_path(am.path)}  #{am.assets.size} asset#{plural_suffix(am.assets.size)}"
+              lines.concat assetmap_asset_lines(am, width || 100, lines.size) if open_am
+            end
           end
-          @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( am )
-          lines << focus_line( am_line, selected )
-          next unless open
-
-          lines.concat assetmap_asset_lines( am, width, base_row + lines.size )
+          lines
         end
-        lines
       end
 
-      def package_expanded?( pkg )
-        collapsible_expanded?( :package_tree, pkg.base_path )
-      end
+      def composition_lines(max_body_height = nil, width = nil)
+        return ['Waiting for compositions'] unless @run
+        return [@finished_at ? 'No compositions found' : 'No compositions detected yet'] if @run.compositions.empty?
 
-      def current_selected_package?( pkg )
-        packages = @run ? @run.packages : []
-        selected_collapsible_item?( :package_tree, packages, pkg )
-      end
-
-      def composition_lines( max_body_height = nil, width = nil )
-        return [ 'Waiting for compositions' ] unless @run
-
-        cpls = prioritized_compositions
-        return [ @finished_at ? 'No compositions found' : 'No compositions detected yet' ] if cpls.empty?
-
-        composition_state = collapsible_state( :compositions )
-        composition_state.compact_mode = true
-
-        compact_composition_lines( cpls, composition_state, width || 100, max_body_height )
-      end
-
-      def compact_composition_lines( cpls, state, width, visible_size = nil )
-        state.reset_row_offsets
-        reset_panel_rows( :compositions )
-        lines = []
-        cpls.each do |cpl|
-          state.set_row_offset( cpl.id, lines.size )
-          row = remember_panel_row( :compositions, :toggle => :collapsible, :key => cpl.id, :subject => cpl )
-          selected = selected_panel_row?( :compositions, row )
-          current = current_composition?( cpl )
-          open = composition_expanded?( cpl )
-          marker = selected ? colorize( '●', :accent ) : ( current ? colorize( '▶', :accent ) : ' ' )
-          toggle = open ? '▾' : '▸'
-          summary = "#{ marker } #{ toggle } #{ composition_summary_text( cpl ) }"
-          lines << focus_line( summary, selected )
-          lines.concat composition_details(cpl, width) if open
+        tree_lines(:compositions, max_body_height) do
+          lines = []
+          @run.compositions.values.each do |cpl|
+            remember_panel_row(:compositions, toggle: :collapsible, key: cpl.id, subject: cpl)
+            current = current_composition?(cpl)
+            @panel_cursor_rows[:compositions] = lines.size if current
+            open = @expanded[:compositions][cpl.id]
+            lines << "#{current ? '▶' : ' '} #{open ? '▾' : '▸'} #{composition_summary_text(cpl)}"
+            lines.concat composition_details(cpl, width || 100) if open
+          end
+          lines
         end
-        clamp_panel_row_selection!( :compositions )
-        row_to_show = focused_panel == :compositions ? @panel_selected_rows[ :compositions ] : nil
-        ensure_panel_cursor_visible( :compositions, row_to_show, visible_size, lines.size )
-        lines
-      end
-
-      def composition_expanded?( cpl )
-        collapsible_expanded?( :compositions, cpl.id )
-      end
-
-      def visible_assetmaps
-        return [] unless @run
-
-        @run.packages.flat_map { |pkg| pkg.assetmaps }
       end
 
       def current_package_tree_asset
@@ -1104,61 +916,10 @@ module DcpInspect
           ( @current_subject.is_a?( ReelAsset ) && reel_asset == @current_subject )
       end
 
-      def prioritize_current_assetmaps( assetmaps )
-        current = current_assetmap
-        assetmaps.sort_by { |am| [ current && am == current ? 0 : 1, am.path.to_s, am.id.to_s ] }
-      end
-
-      def prioritize_current_packing_lists( pkls )
-        current_asset = current_package_tree_asset
-        pkls.sort_by do |pkl|
-          current = current_package_tree_subject?( pkl ) ||
-                    ( current_asset && ( pkl.id == current_asset.id || pkl.assets.include?( current_asset ) ) )
-          [ current ? 0 : 1, pkl.path.to_s, pkl.id.to_s ]
-        end
-      end
-
-      def prioritize_current_compositions( cpls )
-        order_by_recency( cpls, @recent_composition_ids ) { |cpl| cpl.id }
-      end
-
-      def prioritize_current_reels( reels )
-        ids = current_reel_asset_ids
-        reels.sort_by { |reel| [ reel.assets.any? { |asset| ids.include?( asset.id ) || current_reel_asset?( asset ) } ? 0 : 1, reel.number.to_i ] }
-      end
-
-      def prioritize_current_reel_assets( assets )
-        assets.sort_by { |asset| [ current_reel_asset?( asset ) ? 0 : 1, asset.kind.to_s, asset.id.to_s ] }
-      end
-
-      def prioritize_current_assets( assets )
-        current = current_package_tree_asset
-        assets.sort_by { |asset| [ current && asset == current ? 0 : 1, asset_role_label( asset ), asset.assetmap_path.to_s, asset.id.to_s ] }
-      end
-
-      def package_tree_needs_collapsible?( max_body_height )
-        return false unless max_body_height
-        return false unless visible_assetmaps.size > 1
-
-        expanded = []
-        @run.packages.each do |pkg|
-          expanded << pkg
-          pkg.assetmaps.each do |am|
-            expanded << am
-            expanded.concat assetmap_asset_lines( am, 120 )
-          end
-        end
-        expanded.size > max_body_height
-      end
-
       def assetmap_open?( am )
         return ! @collapsed_assetmaps[ am.id ] if @collapsed_assetmaps.key?( am.id )
 
         true
-      end
-
-      def assetmap_contains_current_hash?( am )
-        @current_hash_asset && @current_hash_asset.assetmap == am
       end
 
       def assetmap_asset_lines( am, width, base_row = 0 )
@@ -1173,29 +934,26 @@ module DcpInspect
           connector = index == pkls.size - 1 && remaining_assets.empty? ? '└' : '├'
           pkl_asset = @run.assets[ pkl.id ]
           left = "  │  #{ connector }─ PKL #{ status_token( pkl ) } #{ short_id( pkl.id ) }  #{ compact_path( pkl.path ) }"
-          row = remember_panel_row( :package_tree, :subject => pkl )
-          selected = selected_panel_row?( :package_tree, row )
+          remember_panel_row( :package_tree, :subject => pkl )
           @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( pkl ) || current_package_tree_subject?( pkl_asset )
-          lines << focus_line( package_tree_row( left, nil, width ), selected )
+          lines << package_tree_row( left, nil, width )
           pkl.compositions.each_with_index do |cpl, cpl_index|
             cpl_asset = @run.assets[ cpl.id ]
             cpl_connector = cpl_index == pkl.compositions.size - 1 ? '└' : '├'
             title = cpl.title || cpl.annotation || compact_path( cpl.path )
             left = "  │  │  #{ cpl_connector }─ CPL #{ status_token( cpl ) } #{ short_id( cpl.id ) }  #{ title }"
-            row = remember_panel_row( :package_tree, :subject => cpl )
-            selected = selected_panel_row?( :package_tree, row )
+            remember_panel_row( :package_tree, :subject => cpl )
             @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( cpl ) || current_package_tree_subject?( cpl_asset )
-            lines << focus_line( package_tree_row( left, cpl_asset, width ), selected )
+            lines << package_tree_row( left, cpl_asset, width )
           end
         end
 
         remaining_assets.each_with_index do |asset, index|
           connector = index == remaining_assets.size - 1 ? '└' : '├'
           left = "  │  #{ connector }─ #{ asset_role_label( asset ) } #{ short_id( asset.id ) }  #{ compact_path( asset.assetmap_path || asset.packing_list_path || asset.absolute_path ) }"
-          row = remember_panel_row( :package_tree, :subject => asset )
-          selected = selected_panel_row?( :package_tree, row )
+          remember_panel_row( :package_tree, :subject => asset )
           @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( asset )
-          lines << focus_line( package_tree_row( left, asset, width ), selected )
+          lines << package_tree_row( left, asset, width )
         end
 
         lines
@@ -1247,10 +1005,9 @@ module DcpInspect
         'Asset'
       end
 
-      def focus_line( line, selected )
-        return line unless selected
-
-        colorize( line, :reverse )
+      def focus_line(line)
+        marked = line.sub(/\A[ ▶]/, '●')
+        colorize(marked, :reverse)
       end
 
       def sync_findings_selection
@@ -1366,7 +1123,9 @@ module DcpInspect
       end
 
       def information_entries
-        entries = (@result_paths + (@summary - run_note_lines)).map { |text| { level: :info, text: text } }
+        scope = @finished_at ? [metric_line] : []
+        scope << "Inspected #{@run.root_path || @root_path}" if @finished_at && @summary.none? { |line| line.start_with?('Inspected ') }
+        entries = (scope + @result_paths + (@summary - run_note_lines)).map { |text| { level: :info, text: text } }
         known = entries.to_h { |entry| [entry[:text], true] }
         @info_checks.each do |event|
           text = clean_text(event.data[:message]).strip
@@ -1523,13 +1282,17 @@ module DcpInspect
         border_role = focused ? :accent : :border
         available = height - 2
         content = Array( content )
+        if [:package_tree, :compositions].include?(focus_key)
+          row = focused ? @panel_selected_rows[focus_key] : @panel_cursor_rows[focus_key]
+          ensure_panel_cursor_visible(focus_key, row, available, content.size)
+        end
         scroll = panel_scroll_offset( focus_key, content.size, available )
-        scroll_text = focused && content.size > available ? " #{ scroll + 1 }/#{ content.size } " : ''
-        title_text = focused ? " ● #{ title }#{ scroll_text }" : " #{ title } "
+        scroll_text = content.size > available ? " #{scroll + 1}–#{scroll + available}/#{content.size} " : ''
+        title_text = focused ? " ● #{ title }#{ scroll_text }" : " #{ title }#{scroll_text} "
         title_text = take_display( title_text, inner )
         top = "╭#{ title_text }#{ '─' * [ inner - display_width( title_text ), 0 ].max }╮"
         bottom = "╰#{ '─' * inner }╯"
-        body = fit_lines( content, inner, available, scroll, focus_key != :findings ).map { |line| "#{ colorize( '│', border_role ) }#{ fit_line( line, inner ) }#{ colorize( '│', border_role ) }" }
+        body = fit_lines( content, inner, available, scroll, false ).map { |line| "#{ colorize( '│', border_role ) }#{ fit_line( line, inner ) }#{ colorize( '│', border_role ) }" }
         body << "#{ colorize( '│', border_role ) }#{ fit_line( '', inner ) }#{ colorize( '│', border_role ) }" while body.size < available
         [ colorize( top, border_role ), *body, colorize( bottom, border_role ) ]
       end
@@ -1557,8 +1320,8 @@ module DcpInspect
 
         if row < offset + top_padding
           offset = row - top_padding
-        elsif row > offset + visible_size - bottom_padding
-          offset = row - visible_size + bottom_padding
+        elsif row >= offset + visible_size - bottom_padding
+          offset = row - visible_size + bottom_padding + 1
         end
 
         max_offset = content_size ? [ content_size.to_i - visible_size, 0 ].max : nil
@@ -1705,49 +1468,6 @@ module DcpInspect
         end
       end
 
-      def current_related_composition_ids
-        current_composition_ids
-      end
-
-      def prioritized_compositions
-        prioritize_current_compositions( @run.compositions.values )
-      end
-
-      def prioritized_assets
-        @run.assets.values.sort_by do |asset|
-          current = asset == @current_hash_asset ? 0 : 1
-          checking = asset.hash_status == 'checking' ? 0 : 1
-          problem = ( asset.present == false || [ 'mismatch', 'empty' ].include?( asset.hash_status ) ) ? 0 : 1
-          [ current, checking, problem, asset.assetmap_path.to_s, asset.id.to_s ]
-        end
-      end
-
-      def prioritize_current_packages( packages )
-        order_by_recency( packages, @recent_package_paths ) { |pkg| pkg.base_path }
-      end
-
-      def remember_current_panel_items
-        current_am = current_assetmap
-        remember_recent( @recent_package_paths, [ current_am && current_am.package && current_am.package.base_path ] )
-        remember_recent( @recent_composition_ids, current_composition_ids )
-      end
-
-      def remember_recent( order, keys )
-        keys = keys.compact.uniq
-        return if keys.empty?
-
-        order.replace( keys + order.reject { |key| keys.include?( key ) } )
-      end
-
-      def order_by_recency( items, order )
-        ranks = order.each_with_index.to_h
-        fallback = order.size
-        items.each_with_index.sort_by do |item, original_index|
-          key = yield( item )
-          [ ranks.fetch( key, fallback + original_index ), original_index ]
-        end.map( &:first )
-      end
-
       def asset_context_lines( asset )
         lines = []
         package = asset.assetmap && asset.assetmap.package ? compact_path( asset.assetmap.package.base_path ) : compact_path( @root_path )
@@ -1775,11 +1495,11 @@ module DcpInspect
         end
         return colorize( 'OK ', :ok ) if checks.any? { |check| check.status == :ok }
 
-        colorize( '···', :muted )
+        colorize(@finished_at ? 'N/A' : '···', :muted)
       end
 
       def signature_schema_label( node )
-        [ node.schema_status ? "schema #{ node.schema_status }" : nil, node.signature_status ? "signature #{ node.signature_status }" : nil ].compact.join( '  ' )
+        [ node.schema_status ? "schema #{ node.schema_status }" : nil, node.signature_status ].compact.join( '  ' )
       end
 
       def asset_state( asset )
