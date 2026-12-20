@@ -126,4 +126,26 @@ class TimedTextTest < Minitest::Test
     assert_equal ['Font Spacing', 'Rt Offset', 'Rt Size', 'Rt Spacing', 'Space Size'],
       errors.call.map { |f| f[:message].split.first(2).join(' ') }.sort
   end
+
+  def test_bracketed_text_collates_nested_markup_and_ignores_outer_whitespace
+    body = '<Text><Font Id="font">[</Font>door slams<Font Id="font">]</Font></Text>' \
+      "<Text>\n  [LAUGHS]\u00A0</Text><Text>[not closed</Text><Text>Hello [aside]</Text><Text>[</Text>"
+    summary = Checker.new(document(spot(1, '00:00:01:000', '00:00:02:000', body))).summary
+    assert_equal 5, summary[:text_count]
+    assert_equal ['[door slams]', '[LAUGHS]'], summary[:bracketed_texts].map { |text| text[:text] }
+    assert_equal ['1/1'], summary[:bracketed_texts].map { |text| text[:seconds] }.uniq
+  end
+
+  def test_bracketed_text_time_is_relative_to_smpte_start_time
+    xml = document(spot(1, '01:00:01:00', '01:00:02:00', '<Text>[music]</Text>'), smpte: true, extra: '<StartTime>01:00:00:00</StartTime>')
+    assert_equal [{ text: '[music]', seconds: '1/1' }], Checker.new(xml).summary[:bracketed_texts]
+  end
+
+  def test_bracketed_text_accepts_parentheses_and_slashes_as_matching_pairs
+    body = '<Text>(door slams)</Text><Text>/music/</Text><Text>[mixed)</Text><Text>(mixed/</Text>' \
+      '<Text>/</Text><Text>and/or</Text><Text>Hello (aside)</Text>'
+    summary = Checker.new(document(spot(1, '00:00:01:000', '00:00:02:000', body))).summary
+    assert_equal 7, summary[:text_count]
+    assert_equal ['(door slams)', '/music/'], summary[:bracketed_texts].map { |text| text[:text] }
+  end
 end

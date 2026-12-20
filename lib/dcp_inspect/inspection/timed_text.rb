@@ -9,6 +9,9 @@ module DcpInspect
     # timed-text-semantics/resources modules; see BROWSER_BACKPORT_LICENSE.
     class TimedText
       UUID = /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i
+      # Captions describe sound between delimiters, e.g. "[door slams]",
+      # "(door slams)" or "/door slams/". Both ends belong to the same pair.
+      BRACKETED = %r{\A(?:\[.*\]|\(.*\)|/.*/)\z}m
       attr_reader :findings, :summary
 
       def self.time(value, rate: nil, smpte: false, duration: false)
@@ -36,6 +39,7 @@ module DcpInspect
         @smpte = @xml.root.name == 'SubtitleReel'
         @context, @resolver, @findings = context, resolver, []
         @fonts, @runs, @resources = {}, [], []
+        @text_count, @bracketed = 0, []
         @rate = Timing.units(value('TimeCodeRate'))
         @start = @smpte ? parse_time(value('StartTime') || "00:00:00:#{'0' * ((@rate || 24) - 1).to_s.size}") : Rational(0)
         @subtitles = @xml.xpath('//Subtitle')
@@ -47,7 +51,8 @@ module DcpInspect
         inspect_resources
         @summary = { format: @smpte ? 'SMPTE' : 'Interop', count: @subtitles.size,
           first_time_in: @first&.to_s, last_time_out: @last&.to_s,
-          language: value('Language'), resources: @resources }
+          language: value('Language'), resources: @resources,
+          text_count: @text_count, bracketed_texts: @bracketed }
       end
 
       def value(name)
@@ -170,6 +175,14 @@ module DcpInspect
                 id = font&.[](@smpte ? 'ID' : 'Id') || @fonts.keys.first
                 add('font.reference-missing', "#{label}: undeclared Font ID #{id}", content) if id && !@fonts.key?(id)
                 @runs << { id: id, text: text.text, node: content }
+              end
+              @text_count += 1
+              # Element text collates nested Font/Ruby/Space runs in document order.
+              collated = content.text.gsub(/[[:space:]]+/, ' ').strip
+              if BRACKETED.match?(collated)
+                # Seconds after StartTime on the asset's native timeline.
+                offset = time_in - @start if time_in && @start
+                @bracketed << { text: collated, seconds: offset&.to_s }
               end
             end
             align = content['HAlign'] || content['Halign']
