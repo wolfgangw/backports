@@ -1198,6 +1198,7 @@ def preview_cpl_model( inspection_run, xml, dict, pkl_id = nil )
       :entry_point => ref[ :entry_point ],
       :duration => ref[ :duration ],
       :edit_rate => ref[ :edit_rate ],
+      :exact_edit_rate => Timing.rate(ref[:edit_rate_ratio]),
       :key_id => ref[ :key_id ],
       :details => 'CPL reference parsed; detailed checks pending',
       :resolved => asset_path ? File.exist?( package( asset_path ) ) : false
@@ -2085,6 +2086,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
           :entry_point => entry_point,
           :duration => duration,
           :edit_rate => edit_rate&.to_f,
+          :exact_edit_rate => edit_rate,
           :key_id => cpl_key_id,
           :details => meta_report,
           :resolved => asset_file_for_model ? File.exist?( asset_file_for_model ) : false
@@ -2510,12 +2512,12 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
   if assets_status_list.include?( false )
     if broken_assets.size != 0
       report << "Composition incomplete ❌: Broken assets: #{ broken_assets.inspect }"
-      cpl_model.complete = report.last if cpl_model
+      cpl_model&.record_completeness(:incomplete, report.last)
       errors << "CPL #{ cpl_id }: Composition incomplete ❌"
       cpl_errors = true
     else
       report << "Composition assets unavailable in selected inspection context"
-      cpl_model.complete = report.last if cpl_model
+      cpl_model&.record_completeness(:external, report.last)
       hints << "CPL #{ cpl_id }: #{ cpl_file }: Composition assets unavailable in selected inspection context"
     end
   elsif cpl_reels_references_complete.include?( false )
@@ -2524,17 +2526,17 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
     case composition_type
     when MStr::AssetTypeSmpte
       report << "Composition incomplete ❌: SMPTE reels require both MainPicture or MainStereoscopicPicture and MainSound: #{ plural( 'Reel', incomplete_reels ) } #{ incomplete_reels.join( ', ' ) } incomplete"
-      cpl_model.complete = report.last if cpl_model
+      cpl_model&.record_completeness(:incomplete, report.last)
       errors << "CPL #{ cpl_id }: #{ report.last }"
       cpl_errors = true
     else
       report << "Composition warning: Reference both MainPicture or MainStereoscopicPicture and MainSound in reels in order to avoid playback issues in the field: See #{ plural( 'reel', incomplete_reels ) } #{ incomplete_reels.join( ', ' ) }"
-      cpl_model.complete = report.last if cpl_model
+      cpl_model&.record_completeness(:warning, report.last)
       hints << "CPL #{ cpl_id }: #{ report.last }"
     end
   else
     report << 'Composition complete ✅'
-    cpl_model.complete = report.last if cpl_model
+    cpl_model&.record_completeness(:complete, report.last)
   end
   if cpl_errors == true
     report << "There were errors ❌. See CPL #{ cpl_id } errors #{ error_output }"

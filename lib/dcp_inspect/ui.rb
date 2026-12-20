@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "io/console"
+require_relative "inspection/timing"
 
 module DcpInspect
   module UI
@@ -751,7 +752,7 @@ module DcpInspect
           "CPL #{@run.compositions.size}",
           "assets #{@run.assets.size}",
           "hash OK #{hash_counts[ 'OK' ] || 0}",
-          "skipped #{hash_counts[ 'skipped' ].to_i + hash_counts[ 'skipped by size' ].to_i}",
+          "skipped #{hash_counts.sum { |key, count| key.start_with?('skipped') ? count : 0 }}",
           "fail #{hash_counts[ 'mismatch' ].to_i + hash_counts[ 'empty' ].to_i}",
           "errors #{diagnostic_count( :error )}",
           "hints #{diagnostic_count( :hint )}",
@@ -856,7 +857,7 @@ module DcpInspect
 
       def structure_lines( max_body_height = nil, width = nil )
         return [ 'Waiting for inspection run' ] unless @run
-        return [ 'No packages discovered yet' ] if @run.packages.empty?
+        return [ @finished_at ? 'No packages found' : 'No packages discovered yet' ] if @run.packages.empty?
 
         assetmaps = visible_assetmaps
         @selected_am_index = 0 if assetmaps.empty?
@@ -946,7 +947,7 @@ module DcpInspect
         return [ 'Waiting for compositions' ] unless @run
 
         cpls = prioritized_compositions
-        return [ 'No compositions detected yet' ] if cpls.empty?
+        return [ @finished_at ? 'No compositions found' : 'No compositions detected yet' ] if cpls.empty?
 
         composition_state = collapsible_state( :compositions )
         composition_state.compact_mode = true
@@ -989,7 +990,7 @@ module DcpInspect
 
       def composition_detail_lines( cpl, tree_mode, width = nil, base_row = 0 )
         chips = [ cpl.type, cpl.content_kind, cpl.language ].compact.reject { |v| v.to_s.empty? || v == '[Empty]' }
-        complete = { pending: 'checks pending', complete: 'complete', incomplete: 'incomplete',
+        complete = { pending: (@finished_at ? 'unchecked' : 'checks pending'), complete: 'complete', incomplete: 'incomplete',
                      external: 'external assets required', warning: 'composition warning' }.fetch(cpl.completeness_status)
         cpl_status_line = "#{ chips.join( '  ' ) }  #{ complete }  #{ signature_schema_label( cpl ) }"
         lines = []
@@ -1001,10 +1002,10 @@ module DcpInspect
         if cpl.reels.empty?
           if tree_mode
             add_line.call( "  ├─ #{ cpl_status_line }" )
-            add_line.call( colorize( '  └─ Reels pending', :muted ) )
+            add_line.call( colorize( (@finished_at ? '  └─ No reels available' : '  └─ Reels pending'), :muted ) )
           else
             add_line.call( "  #{ cpl_status_line }" )
-            add_line.call( colorize( '  Reels pending', :muted ) )
+            add_line.call( colorize( (@finished_at ? '  No reels available' : '  Reels pending'), :muted ) )
           end
           return lines
         end
@@ -1035,9 +1036,9 @@ module DcpInspect
           end
           reel_assets = reel.assets
           reel_assets.each_with_index do |asset, asset_index|
-            duration = aligned_duration( asset.duration, asset.edit_rate )
+            duration = aligned_duration(asset.duration, asset.exact_edit_rate || asset.edit_rate)
             rate = asset.edit_rate ? format( '%6.2f', asset.edit_rate ) : '  ?.??'
-            resolved = asset.resolved ? colorize( 'resolved', :ok ) : colorize( 'pending', :warn )
+            resolved = asset.resolved ? colorize( 'resolved', :ok ) : colorize(@finished_at ? 'unavailable' : 'pending', :warn)
             connector = asset_index == reel_assets.size - 1 ? '└' : '├'
             branch = current_reel_asset?( asset ) ? "#{ connector }#{ colorize( '▶', :accent ) }" : "#{ connector }─"
             line = "#{ asset_prefix }#{ branch} #{ duration }  @#{ rate }  #{ asset.kind.to_s.ljust( 20 ) }  #{ short_id( asset.id ) }  #{ resolved }"
@@ -1244,7 +1245,7 @@ module DcpInspect
           row = remember_panel_row( :package_tree, :subject => pkl )
           selected = selected_panel_row?( :package_tree, row )
           @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( pkl ) || current_package_tree_subject?( pkl_asset )
-          lines << focus_line( package_tree_row( left, pkl_asset, width ), selected )
+          lines << focus_line( package_tree_row( left, nil, width ), selected )
           shown_asset_ids << pkl.id
           pkl.compositions.each_with_index do |cpl, cpl_index|
             cpl_asset = @run.assets[ cpl.id ]
@@ -1316,9 +1317,10 @@ module DcpInspect
         role = case state
         when 'OK' then :ok
         when 'checking' then :accent
-        when 'skipped', 'skipped by size', 'known' then :muted
+        when /\Askipped/, 'known' then :muted
         else :error
         end
+        state = 'skipped (--np)' if state == 'skipped PNG (--np)'
         colorize( take_display( state, 15 ).rjust( 15 ), role )
       end
 
@@ -1382,6 +1384,22 @@ module DcpInspect
       end
 
       def related_finding?(context, text, subject = nil)
+        # A specific reel reference takes precedence over a shared MXF ID.
+        if (match = /\bCPL\s+([^:\s]+):\s*Reel\s+(\d+)\b:?\s*(\w+)?/i.match(text.to_s))
+          cpl_id, reel_no, kind = match.captures
+          selected = @findings_subject
+          case selected
+          when Model::CompositionPlaylist
+            return selected.id == cpl_id
+          when Model::Reel, Model::ReelAsset, Model::DcpAsset
+            return context[:reels].any? do |reel|
+              next false unless reel.composition.id == cpl_id && reel.number.to_i == reel_no.to_i
+              next true if selected.is_a?(Model::Reel)
+              explicit = reel.assets.select { |asset| asset.kind == kind }
+              explicit.empty? || explicit.any? { |asset| asset.id == selected.id }
+            end
+          end
+        end
         return true if subject && context[:subjects].include?(subject)
         return true if context[:matcher]&.match?(text.to_s)
 
@@ -1409,6 +1427,11 @@ module DcpInspect
         sync_findings_selection
         checks = @run.events.reverse.select { |event| event.kind == :check && event.data[:status] == :error }
         diagnostics = diagnostic_entries
+        reported = diagnostics.to_h { |entry| [entry[:text], true] }
+        checks.reject! do |event|
+          message = clean_text(event.data[:message]).strip
+          reported.key?(message) || (event.data[:kind] == :composition && message.start_with?('Composition validation failed: '))
+        end
         lines = [findings_status_line]
         context = finding_context
         if context
@@ -1462,7 +1485,7 @@ module DcpInspect
 
       def run_note_lines
         @summary.select do |line|
-          line =~ /\A(?:Hash checks skipped|Schema checks skipped|Audio analysis skipped)/
+          line =~ /\A(?:Hash checks skipped|Schema checks skipped|Audio analysis skipped|PNG asset hash checks skipped|J2K header inspection skipped)/
         end
       end
 
@@ -1783,7 +1806,7 @@ module DcpInspect
           return colorize('ERR', :error) if node.completeness_status == :incomplete
           return colorize('EXT', :warn) if node.completeness_status == :external
           return colorize('WRN', :warn) if node.completeness_status == :warning
-          return colorize('···', :muted) if node.completeness_status == :pending
+          return colorize(@finished_at ? 'N/A' : '···', :muted) if node.completeness_status == :pending
         end
         return colorize( 'OK ', :ok ) if checks.any? { |check| check.status == :ok }
 
@@ -1801,19 +1824,8 @@ module DcpInspect
         'known'
       end
 
-      def aligned_duration( frames, edit_rate )
-        value = if frames && edit_rate && edit_rate.to_f > 0
-          begin
-            Timecode.new( frames.to_i, edit_rate.to_f ).to_s
-          rescue
-            "#{ frames }f"
-          end
-        elsif frames
-          "#{ frames }f"
-        else
-          'pending'
-        end
-        value.rjust( 11 )
+      def aligned_duration(frames, edit_rate)
+        Inspection::Timing.format_units(frames, edit_rate).rjust(11)
       end
 
       def type_label( type )
@@ -1824,7 +1836,7 @@ module DcpInspect
       end
 
       def size_label( bytes )
-        return 'pending' unless bytes
+        return (@finished_at ? '—' : 'pending') unless bytes
 
         bytes.respond_to?( :to_k ) ? bytes.to_k : bytes.to_s
       end
