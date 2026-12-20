@@ -127,6 +127,7 @@ module DcpInspect
       FILTERS = { 'a' => :all, 'e' => :error, 'h' => :hint, 'i' => :info, 's' => :siginfo }.freeze
 
       attr_reader :active
+      attr_writer :asdcplib_version
 
       class CollapsibleState
         attr_accessor :compact_mode, :selected_index
@@ -279,6 +280,21 @@ module DcpInspect
         render
       end
 
+      # A long media pass runs before its check event is emitted. Scope focus
+      # and progress to that pass, including failures and interruptions.
+      def during(phase, subject)
+        @current_subject = subject
+        @phase = phase
+        @activity = phase
+        @progress = @audio_progress = nil
+        remember_current_panel_items
+        render
+        yield
+      ensure
+        @progress = @audio_progress = nil
+        @activity = @phase = 'Composition'
+      end
+
       def activity( text )
         clean = clean_text( text ).strip
         return if clean.empty?
@@ -298,7 +314,7 @@ module DcpInspect
 
         @progress = clean
         @hash_progress = parse_hash_progress( clean ) || @hash_progress
-        @audio_progress = parse_audio_progress( clean ) || @audio_progress
+        @audio_progress = parse_audio_progress(clean)
         render
       end
 
@@ -334,6 +350,7 @@ module DcpInspect
         @confirm_quit = false
         @exit_code = exit_code
         @finished_at = Time.now
+        @current_subject = @current_hash_asset = nil
         @phase = exit_code == DCP_OK ? 'Complete' : 'Complete with findings'
         @activity = exit_code == DCP_OK ? 'Inspection complete' : 'Inspection complete; review findings'
         render( true )
@@ -734,7 +751,7 @@ module DcpInspect
 
       def header_lines( width )
         elapsed = duration_label( ( @finished_at || Time.now ) - @started_at )
-        asdcplib = 'available'
+        asdcplib = @asdcplib_version || '…'
         ruby = RUBY_VERSION_PLATFORM
         status = @exit_code.nil? ? colorize( 'RUNNING', :accent ) : colorize( @exit_code == DCP_OK ? 'OK' : "EXIT #{ @exit_code }", @exit_code == DCP_OK ? :ok : :error )
         title = "#{APP_NAME} #{APP_VERSION}"
@@ -793,11 +810,17 @@ module DcpInspect
         else
           lines << colorize( @activity, :accent )
           if @current_subject && @current_subject.respond_to?( :id )
-            lines << "Focus #{ @current_subject.class.name } #{ short_id( @current_subject.id ) }"
+            subject = @current_subject
+            lines << if subject.is_a?(ReelAsset)
+              "CPL #{short_id(subject.reel.composition.id)}  Reel #{subject.reel.number}  #{subject.kind} #{short_id(subject.id)}"
+            else
+              "#{subject.class.name.split('::').last} #{short_id(subject.id)}"
+            end
           else
             lines << "Focus #{ @root_path || 'pending' }"
           end
-          lines << ( @audio_progress ? audio_progress_tfs_line( [ width - 2, 1 ].max ) : colorize( @progress || 'Waiting for next model update', :muted ) )
+          audio = @audio_progress
+          lines << (audio ? audio_progress_tfs_line(width - 2, audio) : colorize(@progress || 'Waiting for next model update', :muted))
         end
         panel( 'Now', lines, width, 7 )
       end
@@ -843,12 +866,12 @@ module DcpInspect
         }
       end
 
-      def audio_progress_tfs_line( width )
-        percent = @audio_progress[ :percent ].to_i.clamp( 0, 100 )
+      def audio_progress_tfs_line(width, audio)
+        percent = audio[ :percent ].to_i.clamp( 0, 100 )
         prefix = "#{ colorize( hash_spinner, :accent ) } "
-        suffix = "#{ percent.to_s.rjust( 3 ) }%  #{ @audio_progress[ :current ] }/#{ @audio_progress[ :total ] }"
+        suffix = "#{ percent.to_s.rjust( 3 ) }%  #{ audio[ :current ] }/#{ audio[ :total ] }"
         label_width = [ width - display_width( prefix ) - 20 - display_width( suffix ) - 4, 12 ].max
-        label = take_display( @audio_progress[ :label ], label_width )
+        label = take_display( audio[ :label ], label_width )
         "#{ prefix }#{ colorize( label, :accent ) } #{ progress_bar( percent, 20 ) } #{ colorize( suffix, :muted ) }"
       end
 

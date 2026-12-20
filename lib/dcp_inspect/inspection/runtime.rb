@@ -230,6 +230,7 @@ def initialize(options:, logger: nil, stdout: $stdout, dashboard: nil, started_a
   @started_at = started_at
   @run_datetime = time_to_datetime(started_at)
   @asdcplib_version = MxfTools.asdcplib_version.join('.')
+  @dashboard.asdcplib_version = @asdcplib_version if @dashboard
   @filesystem_walker = DcpInspect::FilesystemWalker.new
   @schema_store = DcpInspect::XML::SchemaStore.new(XSDDir)
   @document_reader = DcpInspect::XML::DocumentReader.new(
@@ -1675,7 +1676,9 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
             if meta
 
               composition_immersive_ids << asset_id if meta['EssenceType'] == MStr::Atmos
-              media_result = inspect_media_headers(asset_file, meta)
+              media_result = with_dashboard_activity('Media inspection', cpl_model, reel_no, asset_id) do
+                inspect_media_headers(asset_file, meta)
+              end
               # A cached track can be used in several CPL windows.
               media_result = media_result.merge(reel: reel_no, asset_id: asset_id) if media_result
               # Reel start on the composition timeline. Only known while every asset
@@ -2071,7 +2074,9 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
       if options.audio_analysis && asset.node_name == 'MainSound'
         window = main_sound_window(asset_file, meta, entry_point, duration, edit_rate, timing_valid)
         sound_windows[index] << window
-        reel_audio = programme_measurement([window], "CPL #{cpl_id.split('-').first} R#{reel_no} MainSound", audio_stats)
+        reel_audio = with_dashboard_activity('Reel loudness', cpl_model, reel_no, asset_id) do
+          programme_measurement([window], "CPL #{cpl_id.split('-').first} R#{reel_no} MainSound", audio_stats)
+        end
         if reel_audio[:error]
           errors << "#{cpl_reel}: MainSound loudness failed: #{reel_audio[:error]}"
           cpl_errors = true
@@ -2477,7 +2482,9 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
   end
 
   if options.audio_analysis
-    measurement = composition_audio_measurement(sound_windows, timing_complete, audio_stats)
+    measurement = with_dashboard_activity('Composition loudness', cpl_model) do
+      composition_audio_measurement(sound_windows, timing_complete, audio_stats)
+    end
     audio_failed = record_composition_audio(measurement, cpl_id, report, errors, hints, inspection_run, cpl_model)
     cpl_errors ||= audio_failed
   end
@@ -2624,6 +2631,13 @@ rescue Exception => e
   raise DcpInspect::Inspection::Error.new("Could not write inspection result #{options.dump_result.inspect}: #{e.message}", LOGFILE_WRITE_ERROR)
 end
 
+
+def with_dashboard_activity(phase, cpl, reel = nil, asset_id = nil, &work)
+  return yield unless tfs_dashboard && cpl
+
+  subject = reel && cpl.reel(reel).assets.find { |asset| asset.id == asset_id }
+  tfs_dashboard.during(phase, subject || cpl, &work)
+end
 
 def tfs_dashboard
   defined?( @tfs_dashboard ) && @tfs_dashboard ? @tfs_dashboard : nil

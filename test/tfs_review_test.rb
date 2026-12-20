@@ -114,4 +114,21 @@ class TFSReviewTest < Minitest::Test
     @ui.send(:toggle_selected_composition)
     refute_includes lines.call.join, 'MainPicture'
   end
+
+  def test_progress_and_focus_end_with_their_pass
+    @ui.asdcplib_version = '2.13.2'
+    @ui.during('Media inspection', @picture) { @ui.progress('iab: 2000 frames checked') }
+    assert_raises(Interrupt) do
+      @ui.during('Reel loudness', @sound) do
+        @ui.progress('CPL cpl-id R1 MainSound: Audio analysis: 50% 00:15/00:30')
+        frame = @ui.build_frame.join
+        assert_includes frame, 'MainSound snd-id'
+        assert_includes frame, '50%'
+        assert_includes frame, '2.13.2'
+        refute_includes frame, '2000 frames checked'
+        raise Interrupt
+      end
+    end
+    refute_includes @ui.build_frame.join, '50%'
+  end
 end

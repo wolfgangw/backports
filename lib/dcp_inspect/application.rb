@@ -146,13 +146,13 @@ module DcpInspect
     end
 
     def build_logger(options)
-      if options.tfs && stdout.equal?($stdout) && stdout.tty?
+      if options.tfs && stdout.equal?($stdout) && stdout.tty? && STDIN.tty? && options.dump_model != '-'
         @dashboard = UI::TFSRenderer.new(options)
         @dashboard.start
         UI::TFSLogger.new('', options, @dashboard, stdout)
       else
         logger = UI::DLogger.new('', options, stdout)
-        logger.info '--tfs requested but stdout is not a TTY. Using regular output' if options.tfs
+        logger.info '--tfs requires an interactive terminal and no model dump to stdout. Using regular output' if options.tfs
         logger
       end
     end
