@@ -391,8 +391,45 @@ Run the standalone CLI from this checkout, keeping `lib/`, `VERSION`, and
 ./dcp_inspect --tfs /path/to/DCP
 ```
 
-Fullscreen mode redraws automatically when the terminal is resized. On small terminals, Tab cycles through Package Tree, Compositions, and Findings one panel at a time. Arrow keys scroll or select entries. Findings puts messages related to the selected package, composition, reel, or asset first; Tab into Findings to browse them, with all other findings retained below. During inspection, `q` opens a confirmation: `y` interrupts and saves any requested partial log; `n`, Enter, or Escape continues. After inspection, `q` closes the dashboard immediately.
+## Fullscreen inspection
 
+Run `./dcp_inspect --tfs /path/to/DCP` in an interactive terminal. The
+dashboard follows the current check and shows the exit status when the run
+finishes. It redraws on resize. Small terminals show one panel at a time.
+
+| Key | Action |
+| --- | --- |
+| Tab / Shift-Tab | Move forward or back through Package Tree, Compositions and Findings. |
+| ↑ / ↓ | Select a row or scroll Findings. Page Up / Page Down moves five rows. |
+| Enter | Expand or collapse a package, AssetMap, composition, marker list or individual reel. |
+| `e` / `h` / `i` / `s` | Open Findings for errors, hints, information or signature information. |
+| `a` | Show all categories again. |
+| `q` | Leave after completion. During inspection, confirm with `y` to interrupt and save a requested partial log. Use `n`, Enter or Escape to continue. |
+
+**Package Tree** shows the file checks and hash status. The header counts
+assets by hash status. A skipped check does not count as a successful hash.
+The skipped-check count in Findings covers all check types.
+
+**Compositions** shows the title's OV/VF claim separately from the assets
+available to this inspection. `EXT` means external assets are needed.
+`ERR` takes precedence when a check fails. Expand the CPL to see the
+completeness assessment, duration, markers and programme loudness. Reel
+rows show playback duration and each track's entry point. Reel loudness
+covers the played interval. JPEG 2000 and IAB track checks can cover more
+frames than the composition plays. Subtitle results include language,
+subtitle and resource counts, and the last TimeOut when available.
+
+**Findings** puts messages for the selected item first and keeps other
+matching messages below. Counts always cover the whole inspection.
+Press `i` for the selected path, run notes, summaries, media results and
+destinations of saved reports. Individual successful hash checks appear
+in the tree. Use `--dump-result result.json` for the full structured report.
+
+When input or output is redirected, `--tfs` falls back to regular output.
+With `--tfs --dump-model -`, the inspector writes the model to stdout and
+sends log messages to stderr.
+
+## Development checks
 
 For development checks, run `ruby -Ilib -S rake test` and
 `ruby -Ilib -S rake xsd:check`.
