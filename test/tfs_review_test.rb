@@ -50,4 +50,19 @@ class TFSReviewTest < Minitest::Test
     assert_equal '00:02:09:04', @ui.send(:aligned_duration, 3100, 24.0)
     assert_includes @ui.send(:aligned_duration, 24000, Rational(24000, 1001)), '24000/1001'
   end
+
+  def test_hash_starts_are_rate_limited_and_finished_checks_indexed_once
+    forced = []
+    @ui.define_singleton_method(:render) { |force = false| forced << force }
+    10.times do
+      @picture.asset.hash_status = 'checking'
+      @run.event(:asset, @picture.asset, hash_status: 'checking')
+      @picture.asset.hash_status = 'skipped'
+      @run.add_check(@picture.asset, :hash, :skipped)
+    end
+    refute forced.any?
+    2.times { assert_includes @ui.send(:findings_lines).join, '10 skipped checks' }
+    @ui.finish(0)
+    assert forced.last
+  end
 end

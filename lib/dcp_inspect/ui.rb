@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "io/console"
+require "set"
 require_relative "inspection/timing"
 
 module DcpInspect
@@ -234,6 +235,10 @@ module DcpInspect
 
       def attach_run( run, root_path = nil )
         @run = run
+        @events_seen = 0
+        @failed_checks = []
+        @skipped_checks = 0
+        @finding_context = nil
         @root_path = root_path || run.root_path
         run.renderer = self if run.respond_to?( :renderer= )
         @phase = 'Discovery'
@@ -244,7 +249,6 @@ module DcpInspect
       def model_event( event )
         @current_subject = event.subject
         remember_current_panel_items
-        force_render = false
         case event.kind
         when :assetmap
           @phase = 'Discovery'
@@ -258,13 +262,13 @@ module DcpInspect
             @hash_progress = nil unless @current_hash_asset == event.subject
             @current_hash_asset = event.subject
             @activity = "Hashing asset #{ short_id( event.subject.id ) }"
-            force_render = true
           end
         when :check
           @phase = check_phase( event.data[ :kind ] )
           clear_current_hash_asset( event.subject )
         end
-        render( force_render )
+        # A reel of small PNGs can start thousands of checks per second.
+        render
       end
 
       def activity( text )
@@ -1233,20 +1237,20 @@ module DcpInspect
 
       def assetmap_asset_lines( am, width, base_row = 0 )
         lines = []
-        pkl_assets = am.packing_lists.map { |pkl| @run.assets[ pkl.id ] }.compact
-        pkl_cpl_ids = am.packing_lists.flat_map { |pkl| pkl.compositions.map { |cpl| cpl.id } }
-        shown_asset_ids = []
+        # Exclude the rows already displayed in the PKL/CPL subtree.
+        listed = am.packing_lists.flat_map { |pkl| [pkl.id, *pkl.compositions.map(&:id)] }.to_set
+        remaining_assets = am.assets.reject { |asset| listed.include?(asset.id) }
+        remaining_assets.sort_by! { |asset| [asset_role_label(asset), asset.assetmap_path.to_s, asset.id.to_s] }
 
         pkls = am.packing_lists
         pkls.each_with_index do |pkl, index|
-          connector = index == pkls.size - 1 && remaining_non_pkl_assets( am, pkl_assets, pkl_cpl_ids ).empty? ? '└' : '├'
+          connector = index == pkls.size - 1 && remaining_assets.empty? ? '└' : '├'
           pkl_asset = @run.assets[ pkl.id ]
           left = "  │  #{ connector }─ PKL #{ status_token( pkl ) } #{ short_id( pkl.id ) }  #{ compact_path( pkl.path ) }"
           row = remember_panel_row( :package_tree, :subject => pkl )
           selected = selected_panel_row?( :package_tree, row )
           @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( pkl ) || current_package_tree_subject?( pkl_asset )
           lines << focus_line( package_tree_row( left, nil, width ), selected )
-          shown_asset_ids << pkl.id
           pkl.compositions.each_with_index do |cpl, cpl_index|
             cpl_asset = @run.assets[ cpl.id ]
             cpl_connector = cpl_index == pkl.compositions.size - 1 ? '└' : '├'
@@ -1256,11 +1260,9 @@ module DcpInspect
             selected = selected_panel_row?( :package_tree, row )
             @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( cpl ) || current_package_tree_subject?( cpl_asset )
             lines << focus_line( package_tree_row( left, cpl_asset, width ), selected )
-            shown_asset_ids << cpl.id
           end
         end
 
-        remaining_assets = remaining_non_pkl_assets( am, pkl_assets, pkl_cpl_ids ).reject { |asset| shown_asset_ids.include?( asset.id ) }
         remaining_assets.each_with_index do |asset, index|
           connector = index == remaining_assets.size - 1 ? '└' : '├'
           left = "  │  #{ connector }─ #{ asset_role_label( asset ) } #{ short_id( asset.id ) }  #{ compact_path( asset.assetmap_path || asset.packing_list_path || asset.absolute_path ) }"
@@ -1268,23 +1270,9 @@ module DcpInspect
           selected = selected_panel_row?( :package_tree, row )
           @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( asset )
           lines << focus_line( package_tree_row( left, asset, width ), selected )
-          shown_asset_ids << asset.id
         end
 
-        missing_assets = am.assets.reject { |asset| shown_asset_ids.include?( asset.id ) }
-        missing_assets.each do |asset|
-          left = "  │  └─ Asset #{ short_id( asset.id ) }  #{ compact_path( asset.assetmap_path || asset.absolute_path ) }"
-          row = remember_panel_row( :package_tree, :subject => asset )
-          selected = selected_panel_row?( :package_tree, row )
-          @panel_cursor_rows[ :package_tree ] = base_row + lines.size if current_package_tree_subject?( asset )
-          lines << focus_line( package_tree_row( left, asset, width ), selected )
-        end
         lines
-      end
-
-      def remaining_non_pkl_assets( am, pkl_assets, pkl_cpl_ids )
-        pkl_asset_ids = pkl_assets.map { |asset| asset.id }
-        am.assets.reject { |asset| pkl_asset_ids.include?( asset.id ) || pkl_cpl_ids.include?( asset.id ) }.sort_by { |asset| [ asset_role_label( asset ), asset.assetmap_path.to_s, asset.id.to_s ] }
       end
 
       def package_tree_row( left, asset, width )
@@ -1346,6 +1334,7 @@ module DcpInspect
         subject = action && action[:subject]
         return if subject.equal?(@findings_subject)
 
+        @finding_context = nil
         @findings_subject = subject
         @panel_scroll_offsets[:findings] = 0
       end
@@ -1366,6 +1355,8 @@ module DcpInspect
       def finding_context
         return unless @findings_subject
 
+        return @finding_context if @finding_context && @finding_context[:selection].equal?(@findings_subject)
+
         subjects = finding_subjects(@findings_subject)
         tokens = subjects.flat_map do |subject|
           [:id, :absolute_path].filter_map do |field|
@@ -1380,7 +1371,7 @@ module DcpInspect
         when Model::DcpAsset then @findings_subject.reel_references.map(&:reel).uniq
         else []
         end
-        { subjects: subjects, matcher: matcher, reels: reels }
+        @finding_context = { selection: @findings_subject, subjects: subjects, matcher: matcher, reels: reels }
       end
 
       def related_finding?(context, text, subject = nil)
@@ -1421,11 +1412,27 @@ module DcpInspect
         end
       end
 
+      # The run is append-only. Extend the index in the renderer so redraws
+      # and cursor motion need not rescan all successful asset checks.
+      def index_events
+        while @events_seen < @run.events.size
+          event = @run.events[@events_seen]
+          @events_seen += 1
+          if event.kind == :check
+            @failed_checks << event if event.data[:status] == :error
+            @skipped_checks += 1 if event.data[:status] == :skipped
+          elsif !event.data[:hash_status]
+            @finding_context = nil
+          end
+        end
+      end
+
       def findings_lines( width = nil )
         return [ 'Waiting for checks' ] unless @run
 
         sync_findings_selection
-        checks = @run.events.reverse.select { |event| event.kind == :check && event.data[:status] == :error }
+        index_events
+        checks = @failed_checks.reverse
         diagnostics = diagnostic_entries
         reported = diagnostics.to_h { |entry| [entry[:text], true] }
         checks.reject! do |event|
@@ -1433,8 +1440,8 @@ module DcpInspect
           reported.key?(message) || (event.data[:kind] == :composition && message.start_with?('Composition validation failed: '))
         end
         lines = [findings_status_line]
-        context = finding_context
-        if context
+        if @findings_subject
+          context = finding_context unless checks.empty? && diagnostics.empty?
           related_checks, checks = checks.partition { |event| related_finding?(context, event.data[:message], event.subject) }
           related_diagnostics, diagnostics = diagnostics.partition { |entry| related_finding?(context, entry[:text]) }
           lines << colorize("Related to #{finding_selection_label}", :title)
@@ -1450,7 +1457,7 @@ module DcpInspect
           lines << colorize('Failed checks', :title)
           lines.concat checks.map { |event| check_event_line(event) }
         end
-        skipped = @run.events.count { |event| event.kind == :check && event.data[:status] == :skipped }
+        skipped = @skipped_checks
         lines << colorize("#{skipped} skipped check#{plural_suffix(skipped)}", :warn) if skipped > 0
         if diagnostics.any?
           lines << colorize('Diagnostics', :title)
