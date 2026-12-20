@@ -227,7 +227,7 @@ class SubtitleInspectionTest < Minitest::Test
     end
   end
 
-  def test_bracketed_main_subtitle_text_is_informational
+  def test_bracketed_main_subtitle_text_prompts_a_review_hint
     with_inspection_fixture do
       texts = ['[door slams]', 'Hello', '(LAUGHS)', '<Font Italic="yes">/</Font>music<Font Italic="yes">/</Font>']
       spots = texts.each_with_index.map do |text, index|
@@ -238,13 +238,13 @@ class SubtitleInspectionTest < Minitest::Test
       write_package(assets: [[3, 'CPL.xml', 'text/xml;asdcpKind=CPL'], [4, 'picture.mxf', 'application/x-smpte-mxf;asdcpKind=Picture'], [5, 'sound.mxf', 'application/x-smpte-mxf;asdcpKind=Sound'], [6, 'subtitle.xml', 'text/xml;asdcpKind=Subtitle']])
       result = inspect_fixture
       assert_empty result[:errors]
-      refute result[:hints].any? { |message| message.include?('open captions') }
-      info = result[:info].find { |message| message.include?('This may indicate open captions') }
-      assert_includes info, '3 of 4 Text elements (75.0%)'
-      assert_includes info, '50%: reel 1 at 00:00:03:00, composition position 00:00:03:00: "(LAUGHS)"'
-      assert_includes info, '75%: reel 1 at 00:00:04:00, composition position 00:00:04:00: "/music/"'
+      refute result[:info].any? { |message| message.include?('open captions') }
+      hint = result[:hints].find { |message| message.include?('This may indicate open captions') }
+      assert_includes hint, '3 of 4 Text elements (75.0%)'
+      assert_includes hint, '50%: reel 1 at 00:00:03:00, composition position 00:00:03:00: "(LAUGHS)"'
+      assert_includes hint, '75%: reel 1 at 00:00:04:00, composition position 00:00:04:00: "/music/"'
       check = result[:inspection_run].compositions.values.first.checks.find { |c| c.kind == :open_captions }
-      assert_equal :info, check.status
+      assert_equal :hint, check.status
       assert_equal 3, check.details[:bracketed]
     end
   end

@@ -153,7 +153,7 @@ Detailed findings and resource summaries appear in composition `subtitles`
 check details; subtitle errors make composition validation fail independently
 of asset completeness.
 
-An `open_captions` Info invites review when at least three and more than 4%
+A `open_captions` Hint invites review when at least three and more than 4%
 of the inspected MainSubtitle Text elements have matching outer `[]`, `()`
 or `//` around nonblank text. Both counts use cues overlapping the CPL playback
 window for each reference. The three excerpts sample matching elements in

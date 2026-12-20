@@ -2441,8 +2441,8 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
   # MainSubtitle may carry open captions. Punctuation alone cannot establish intent.
   if (caption_finding = OpenCaptions.finding(main_subtitle_tracks, composition_edit_rate))
     message = "CPL #{cpl_id}: #{caption_finding[:message]}"
-    info << message
-    inspection_run.add_check(cpl_model, :open_captions, :info, message, caption_finding) if cpl_model
+    hints << message
+    inspection_run.add_check(cpl_model, :open_captions, :hint, message, caption_finding) if cpl_model
   end
 
   # Fire off a hint wrt Interop composition and non-24 fps composition edit rate
