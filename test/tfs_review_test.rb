@@ -91,12 +91,12 @@ class TFSReviewTest < Minitest::Test
 
   def test_composition_results_and_independent_sections
     @cpl.summary_details = { duration: '00:02:09:04 (2.15 min)', edit_rate: '24 fps', crypto: 'KDM required' }
-    @run.add_check(@cpl, :markers, :ok, 'Markers', markers: [{ label: 'FFOC', seconds: '1/24', offset: 1, reel: 1 }])
+    @run.add_check(@cpl, :markers, :ok, 'Markers', edit_rate: '24/1', markers: [{ label: 'FFOC', seconds: '1/24', offset: 1, reel: 1 }])
     @run.add_check(@cpl, :composition_audio, :info, 'Composition MainSound: -17.2 LUFS')
     @run.add_check(@cpl, :iab_reference, :info, 'Reference PCM in all 3100 frames')
-    @run.add_check(@cpl, :jpeg2000, :ok, 'pic-id: JPEG2000: 3100 headers', reel: 1, asset_id: 'pic-id')
+    @run.add_check(@cpl, :jpeg2000, :ok, 'pic-id: JPEG2000: 3100 headers', reel: 1, asset_id: 'pic-id', summary: 'JPEG2000: 3100 headers')
     @run.add_check(@cpl, :subtitles, :ok, 'Subtitles', reel: 1, asset_id: 'sub-id',
-      summary: { format: 'Interop', language: 'de', count: 28, resources: [] })
+      summary: { format: 'Interop', language: 'de', count: 28, resources: [{}], last_time_out: '713083/125' })
     @run.reel_asset(@cpl.id, 1, 'sub-id', kind: 'MainSubtitle', entry_point: 0, duration: 3100, edit_rate: 24)
     @ui.build_frame
     @ui.send(:focus_next_panel)
@@ -105,7 +105,7 @@ class TFSReviewTest < Minitest::Test
     @ui.send(:toggle_selected_composition)
     full = lines.call.join
     ['2.15 min', 'KDM required', 'FFOC  00:00:00:01', '-17.2 LUFS', 'Reference PCM', '3100 headers',
-     '28 subtitles', 'Entry 00:00:08:00'].each { |item| assert_includes full, item }
+     '28 subtitles', '1 resource ', 'last TimeOut 5704.664 s', 'Entry 00:00:08:00'].each { |item| assert_includes full, item }
     @ui.send(:move_panel_row_selection, :compositions, lines.call.index { |line| line.include?('Markers') })
     @ui.send(:toggle_selected_composition)
     refute_includes lines.call.join, 'FFOC'
@@ -172,5 +172,18 @@ class TFSReviewTest < Minitest::Test
     @ui.instance_variable_set(:@size, [8, 36])
     @ui.progress('CPL cpl-id R1 MainSound: Audio analysis: 50% 00:15/00:30')
     assert_includes @ui.build_frame[1], '50%  00:15/00:30'
+  end
+
+  def test_timed_text_diagnostics_follow_the_subtitle_track_only
+    subtitle = @run.reel_asset(@cpl.id, 1, 'sub-id', kind: 'MainSubtitle')
+    @hints << 'CPL cpl-id: Reel 1: DCSubtitle sub-id: missing font'
+    @hints << 'CPL cpl-id: Reel 1: SMPTE timed text sub-id: missing PNG'
+    @ui.instance_variable_set(:@focused_panel_index, 2)
+    [@sound, subtitle].each do |subject|
+      @ui.instance_variable_set(:@findings_subject, subject)
+      related = @ui.send(:findings_lines).take_while { |line| line != 'Other findings' }.join
+      assert_equal(subject == subtitle, related.include?('missing font'))
+      assert_equal(subject == subtitle, related.include?('missing PNG'))
+    end
   end
 end

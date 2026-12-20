@@ -34,7 +34,9 @@ module DcpInspect
                   incomplete: 'incomplete', external: 'external assets required', warning: 'composition warning' }
         naming = cpl.checks.find { |check| check.kind == :naming }
         claim = naming&.details&.dig(:claims, :package_type)
-        add.call(cpl, [cpl.type, summary[:type], cpl.content_kind, cpl.language, claim && "title claims #{claim}",
+        formats = [cpl.type && "CPL #{cpl.type}"]
+        formats << "assets #{summary[:type]}" if summary[:type] && cpl.type != summary[:type]
+        add.call(cpl, [*formats, cpl.content_kind, cpl.language, claim && "title claims #{claim}",
                        summary[:crypto], state.fetch(cpl.completeness_status)].compact.uniq.reject { |v| v == '[Empty]' }.join('  '))
         add.call(cpl, signature_schema_label(cpl))
         add.call(cpl, [summary[:duration], summary[:edit_rate], "#{cpl.reels.size} reel#{plural_suffix(cpl.reels.size)}"].compact.join('  '))
@@ -56,8 +58,7 @@ module DcpInspect
             add.call(cpl, "Markers (#{markers.size})", key)
             next if @closed_sections[key]
 
-            rates = cpl.reels.flat_map(&:assets).map { |asset| asset.exact_edit_rate || asset.edit_rate&.to_r }.uniq
-            rate = rates.first if rates.size == 1
+            rate = Inspection::Timing.rate(check.details[:edit_rate])
             markers.each do |marker|
               position = marker[:seconds] ? Inspection::Timing.format_position(Rational(marker[:seconds]), rate) : 'outside playback window or timeline unavailable'
               add.call(cpl, "  #{marker[:label]}  #{position}  (reel #{marker[:reel]}, offset #{marker[:offset]})")
@@ -85,8 +86,10 @@ module DcpInspect
             end
             details = asset.details
             details = 'Detailed checks unavailable' if @finished_at && details == 'CPL reference parsed; detailed checks pending'
-            add.call(asset, "Track  #{details}") unless details.to_s.empty?
-            checks.fetch([reel.number, asset.id], []).each do |check|
+            results = checks.fetch([reel.number, asset.id], [])
+            interop = results.any? { |check| check.kind == :subtitles && check.details.dig(:summary, :format) == 'Interop' }
+            add.call(asset, "Track  #{details}") unless interop || details.to_s.empty?
+            results.each do |check|
               add.call(asset, track_result(check))
             end
           end
@@ -97,13 +100,17 @@ module DcpInspect
       def track_result(check)
         case check.kind
         when :jpeg2000, :iab
-          check.message.to_s.split("#{check.details[:asset_id]}: ", 2).last
+          check.details[:summary] || check.message
         when :subtitles
           summary = check.details[:summary]
           return check.message if summary.empty?
 
-          [summary[:format], summary[:language], "#{summary[:count]} subtitles",
-           "#{summary[:resources].size} resources", "checks #{check.status}"].compact.join('  ')
+          resources = summary[:resources].size
+          last = summary[:last_time_out]
+          format_name = summary[:format] == 'Interop' ? 'Interop DCSubtitle' : summary[:format]
+          [format_name, summary[:language], "#{summary[:count]} subtitle#{plural_suffix(summary[:count])}",
+           "#{resources} resource#{plural_suffix(resources)}", last && format('last TimeOut %.3f s', Rational(last)),
+           "checks #{check.status}"].compact.join('  ')
         end
       end
 
@@ -118,7 +125,7 @@ module DcpInspect
             rows.last << word
           else
             rows.pop if rows.last.empty?
-            rows.concat(wrap_finding(word, width))
+            rows.concat(wrap_text(word, width))
             rows[-1] = rows.last.dup
           end
         end

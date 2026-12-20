@@ -2422,7 +2422,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
   if cpl_model && (marker_result[:records].any? || marker_result[:errors].any?)
     inspection_run.add_check(cpl_model, :markers, marker_result[:errors].empty? ? :ok : :error,
       marker_result[:errors].empty? ? 'Composition markers checked' : marker_result[:errors].join('; '),
-      { markers: marker_result[:records] })
+      { markers: marker_result[:records], edit_rate: composition_edit_rate&.to_s })
   end
 
   # Check if reels reference both picture and sound. If not report an error for SMPTE CPL and a hint for Interop CPL

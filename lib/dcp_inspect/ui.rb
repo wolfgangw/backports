@@ -309,8 +309,8 @@ module DcpInspect
         sleep 0.05 until @quit_requested || @input_closed || ! @active
       end
 
-      def build_frame
-        height, terminal_width = console_size
+      def build_frame(size = console_size)
+        height, terminal_width = size
         height = [ height, 1 ].max
         width = [ terminal_width - 1, 1 ].max
         return compact_frame(height, width) if height < (@finished_at ? 14 : 21) || width < 50
@@ -588,7 +588,8 @@ module DcpInspect
         actions = @panel_row_actions[panel]
         if selected && actions[row] != selected && (first = actions.index(selected))
           continuation = row - previous.index(selected)
-          row = first + [continuation, actions.rindex(selected) - first].min
+          row = first
+          row += 1 while continuation > row - first && actions[row + 1] == selected
         end
         row = @panel_selected_rows[panel] = row.clamp(0, [lines.size - 1, 0].max)
         focused = focused_panel == panel
@@ -604,9 +605,11 @@ module DcpInspect
           now = Time.now
           return if ! force && now - @last_render_at < @render_interval
 
-          frame = build_frame
-          frame = quit_confirmation_frame(frame) if @confirm_quit
+          # Save the dimensions actually drawn. A resize mid-render must
+          # still be noticed on the next poll, even after inspection ends.
           size = console_size
+          frame = build_frame(size)
+          frame = quit_confirmation_frame(frame) if @confirm_quit
           if @last_frame.empty? || @last_size != size
             STDOUT.write "\033[2J\033[H"
             STDOUT.write frame.join( "\r\n" )
@@ -1070,6 +1073,11 @@ module DcpInspect
               next false unless reel.composition.id == cpl_id && reel.number.to_i == reel_no.to_i
               next true if selected.is_a?(Model::Reel)
               explicit = reel.assets.select { |asset| asset.kind == kind }
+              # Timed-text messages use "DCSubtitle <id>" or "SMPTE timed
+              # text <id>" in place of the CPL element name.
+              if (id = text[/\b(?:DCSubtitle|SMPTE timed text)\s+([^:\s]+):/, 1])
+                next id == selected.id
+              end
               explicit.empty? || explicit.any? { |asset| asset.id == selected.id }
             end
           end
@@ -1184,22 +1192,24 @@ module DcpInspect
           @finding_wrap_width = width
           @finding_wrap_cache = {}
         end
-        @finding_wrap_cache[line] ||= begin
-          plain = clean_text(line).gsub(/\e\[[0-9;]*m/, '')
-          color = line[/\e\[[0-9;]*m/] || ''
-          rows = [+'']
-          used = 0
-          plain.each_char do |char|
-            size = char_width(char)
-            if used + size > width && !rows.last.empty?
-              rows << +''
-              used = 0
-            end
-            rows[-1] << char
-            used += size
+        @finding_wrap_cache[line] ||= wrap_text(line, width)
+      end
+
+      def wrap_text(line, width)
+        plain = clean_text(line).gsub(/\e\[[0-9;]*m/, '')
+        color = line[/\e\[[0-9;]*m/] || ''
+        rows = [+'']
+        used = 0
+        plain.each_char do |char|
+          size = char_width(char)
+          if used + size > width && !rows.last.empty?
+            rows << +''
+            used = 0
           end
-          rows.map { |row| color.empty? ? row : "#{color}#{row}\e[0m" }
+          rows[-1] << char
+          used += size
         end
+        rows.map { |row| color.empty? ? row : "#{color}#{row}\e[0m" }
       end
 
       def run_note_lines
