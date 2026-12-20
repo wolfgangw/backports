@@ -65,4 +65,53 @@ class TFSReviewTest < Minitest::Test
     @ui.finish(0)
     assert forced.last
   end
+
+  def test_information_filters_keep_results_without_hash_noise
+    @errors << 'bad metadata'
+    @hints << 'review this'
+    @siginfo << 'certificate dates'
+    @ui.final_summary(['Hash value: OK: 123', 'Composition summary: Feature', 'J2K header inspection skipped'])
+    @ui.result_path('logfile', '/tmp/report.log')
+    @run.add_check(@cpl, :iab_reference, :info, 'mono reference PCM')
+    %w[e h s i a].zip(['bad metadata', 'review this', 'certificate dates', 'mono reference PCM', nil]).each do |key, target|
+      @ui.send(:handle_keypress, key)
+      assert_equal :findings, @ui.send(:focused_panel)
+      text = @ui.send(:findings_lines).join
+      ['bad metadata', 'review this', 'certificate dates', 'mono reference PCM'].each do |entry|
+        assert_equal(target.nil? || target == entry, text.include?(entry))
+      end
+      refute_includes text, 'Hash value: OK'
+      if %w[a i].include?(key)
+        assert_includes text, 'Composition summary: Feature'
+        assert_includes text, '/tmp/report.log'
+        assert_includes text, 'J2K header inspection skipped'
+      end
+    end
+  end
+
+  def test_composition_results_and_independent_sections
+    @cpl.summary_details = { duration: '00:02:09:04 (2.15 min)', edit_rate: '24 fps', crypto: 'KDM required' }
+    @run.add_check(@cpl, :markers, :ok, 'Markers', markers: [{ label: 'FFOC', seconds: '1/24', offset: 1, reel: 1 }])
+    @run.add_check(@cpl, :composition_audio, :info, 'Composition MainSound: -17.2 LUFS')
+    @run.add_check(@cpl, :iab_reference, :info, 'Reference PCM in all 3100 frames')
+    @run.add_check(@cpl, :jpeg2000, :ok, 'pic-id: JPEG2000: 3100 headers', reel: 1, asset_id: 'pic-id')
+    @run.add_check(@cpl, :subtitles, :ok, 'Subtitles', reel: 1, asset_id: 'sub-id',
+      summary: { format: 'Interop', language: 'de', count: 28, resources: [] })
+    @run.reel_asset(@cpl.id, 1, 'sub-id', kind: 'MainSubtitle', entry_point: 0, duration: 3100, edit_rate: 24)
+    @ui.build_frame
+    @ui.send(:focus_next_panel)
+    lines = -> { @ui.send(:composition_lines, 10, 95) }
+    lines.call
+    @ui.send(:toggle_selected_composition)
+    full = lines.call.join
+    ['2.15 min', 'KDM required', 'FFOC  00:00:00:01', '-17.2 LUFS', 'Reference PCM', '3100 headers',
+     '28 subtitles', 'Entry 00:00:08:00'].each { |item| assert_includes full, item }
+    @ui.send(:move_panel_row_selection, :compositions, lines.call.index { |line| line.include?('Markers') })
+    @ui.send(:toggle_selected_composition)
+    refute_includes lines.call.join, 'FFOC'
+    assert_includes lines.call.join, 'MainPicture'
+    @ui.instance_variable_get(:@panel_selected_rows)[:compositions] = lines.call.index { |line| line.include?('R01') }
+    @ui.send(:toggle_selected_composition)
+    refute_includes lines.call.join, 'MainPicture'
+  end
 end

@@ -1676,6 +1676,8 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
 
               composition_immersive_ids << asset_id if meta['EssenceType'] == MStr::Atmos
               media_result = inspect_media_headers(asset_file, meta)
+              # A cached track can be used in several CPL windows.
+              media_result = media_result.merge(reel: reel_no, asset_id: asset_id) if media_result
               # Reel start on the composition timeline. Only known while every asset
               # so far has a sane EditRate/EntryPoint/Duration (timing_complete).
               # Stereoscopic essence: two codestreams per edit unit (SMPTE ST 429-10).
@@ -1953,6 +1955,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
                   pkl_id: context[:pkl_id], pkl_asset_ids: context[:pkl_asset_ids],
                   resource_dict: context[:resource_dict], caption_track: caption_track
                 }.merge(subtitle_picture))
+                subtitle_result.merge!(reel: reel_no, asset_id: asset_id)
                 failed = record_subtitle_findings(subtitle_result, "#{cpl_reel}: SMPTE timed text #{asset_id}", errors, hints, inspection_run, cpl_model)
                 cpl_errors ||= failed
               end
@@ -1990,6 +1993,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
                   pkl_id: context[:pkl_id], pkl_asset_ids: context[:pkl_asset_ids],
                   resource_dict: context[:resource_dict], caption_track: caption_track
                 }.merge(subtitle_picture), data: xml.source_bytes)
+                subtitle_result.merge!(reel: reel_no, asset_id: asset_id)
                 failed = record_subtitle_findings(subtitle_result, "#{cpl_reel}: DCSubtitle #{asset_id}", errors, hints, inspection_run, cpl_model)
                 cpl_errors ||= failed
                 meta_report = "DCSubtitle, #{subtitle_result[:summary][:count]} subtitles; last TimeOut #{subtitle_result[:summary][:last_time_out]} s"
@@ -2597,6 +2601,7 @@ def write_model_dump( options, inspection )
       puts model_json
     else
       File.write( options.dump_model, model_json )
+      tfs_dashboard&.result_path("Model JSON", options.dump_model)
       @logger.info "Wrote inspection model to #{ options.dump_model }"
     end
   rescue Exception => e
@@ -2613,6 +2618,7 @@ def write_result_dump( options, inspection )
     :inspection_run => inspection[ :inspection_run ]&.to_h
   )
   File.write(options.dump_result, JSON.pretty_generate(payload) + "\n")
+  tfs_dashboard&.result_path("Result JSON", options.dump_result)
 rescue Exception => e
   @logger.info "Could not write inspection result #{ options.dump_result.inspect }: #{ e.message }"
   raise DcpInspect::Inspection::Error.new("Could not write inspection result #{options.dump_result.inspect}: #{e.message}", LOGFILE_WRITE_ERROR)
@@ -2653,6 +2659,7 @@ def write_logfiles(options, args, environment: ENV)
     begin
       written = LogWriter.write(path, @logger.full_log_blob, append: append, overwrite: overwrite)
       recovery = written[:recovered] ? " (shortened overlong filename requested as #{path.inspect})" : ''
+      tfs_dashboard&.result_path(label, written[:path])
       @logger.info "See #{label} at #{written[:path]}#{recovery}"
     rescue SystemCallError, IOError => error
       message = "Cannot write #{label} at #{path.inspect}: #{error.message}"

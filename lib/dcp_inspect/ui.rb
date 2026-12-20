@@ -3,6 +3,7 @@
 require "io/console"
 require "set"
 require_relative "inspection/timing"
+require_relative "ui/compositions"
 
 module DcpInspect
   module UI
@@ -119,8 +120,11 @@ module DcpInspect
 
     class TFSRenderer
       include TFSColor
+      include Compositions
 
       ANSI_RE = /\e\[[0-9;?]*[ -\/]*[@-~]/
+
+      FILTERS = { 'a' => :all, 'e' => :error, 'h' => :hint, 'i' => :info, 's' => :siginfo }.freeze
 
       attr_reader :active
 
@@ -193,6 +197,8 @@ module DcpInspect
         @recent_package_paths = []
         @recent_composition_ids = []
         @diagnostics = []
+        @filter = :all
+        @result_paths = []
         @summary = []
         @last_frame = []
         @last_size = nil
@@ -206,6 +212,7 @@ module DcpInspect
         @panel_selected_rows = Hash.new( 0 )
         @panel_row_actions = Hash.new { |hash, key| hash[ key ] = [] }
         @collapsed_assetmaps = {}
+        @closed_sections = {}
         @collapsible_states = Hash.new { |hash, key| hash[ key ] = CollapsibleState.new }
         @selected_am_index = 0
         @confirm_quit = false
@@ -237,6 +244,7 @@ module DcpInspect
         @run = run
         @events_seen = 0
         @failed_checks = []
+        @info_checks = []
         @skipped_checks = 0
         @finding_context = nil
         @root_path = root_path || run.root_path
@@ -313,8 +321,12 @@ module DcpInspect
         render
       end
 
+      def result_path(label, path)
+        @result_paths << "#{label}  #{File.expand_path(path)}"
+      end
+
       def final_summary( info )
-        @summary = Array( info ).map { |line| clean_text( line ).strip }.reject { |line| line.empty? }
+        @summary = Array(info).reject { |line| line.start_with?('Hash value: OK:') }.map { |line| clean_text(line).strip }.reject { |line| line.empty? }
         render( true )
       end
 
@@ -353,7 +365,7 @@ module DcpInspect
         composition_body_height = [ composition_height - 2, 1 ].max
         lines.concat panel( 'Package Tree', structure_lines( package_body_height, [ width - 2, 1 ].max ), width, package_height, :package_tree )
         lines.concat panel( 'Compositions', composition_lines( composition_body_height, [ width - 2, 1 ].max ), width, composition_height, :compositions )
-        lines.concat panel( 'Findings', findings_lines( [width - 2, 1].max ), width, summary_height, :findings )
+        lines.concat panel( findings_title, findings_lines( [width - 2, 1].max ), width, summary_height, :findings )
 
         lines = lines.first( height - 1 )
         lines << fit_line( '', width ) while lines.size < height - 1
@@ -367,7 +379,7 @@ module DcpInspect
       # On small terminals, dedicate the body to the selected panel. Tab still
       # reaches every panel instead of silently dropping the lower panels.
       def compact_frame(height, width)
-        names = { package_tree: 'Package Tree', compositions: 'Compositions', findings: 'Findings' }
+        names = { package_tree: 'Package Tree', compositions: 'Compositions', findings: findings_title }
         title = "#{names.fetch(focused_panel)} (#{@focused_panel_index + 1}/3) Tab: next"
         return [fit_line('Enlarge terminal (3 rows minimum)', width)] * height if height < 3
 
@@ -472,6 +484,11 @@ module DcpInspect
           return
         end
         case key
+        when *FILTERS.keys
+          @filter = FILTERS.fetch(key)
+          @focused_panel_index = @focusable_panels.index(:findings)
+          @panel_scroll_offsets[:findings] = 0
+          render(true)
         when "\t"
           focus_next_panel
         when "\r", "\n"
@@ -628,6 +645,8 @@ module DcpInspect
         case action[ :toggle ]
         when :collapsible
           collapsible_state( panel_key ).toggle( action[ :key ] ) if action[ :key ]
+        when :section
+          @closed_sections[action[:key]] = !@closed_sections[action[:key]]
         when :assetmap
           am = action[ :subject ]
           @collapsed_assetmaps[ am.id ] = assetmap_open?( am ) ? true : false if am
@@ -959,17 +978,6 @@ module DcpInspect
         compact_composition_lines( cpls, composition_state, width || 100, max_body_height )
       end
 
-      def expanded_composition_lines( cpls, width = nil )
-        lines = []
-        cpls.each_with_index do |cpl, cpl_index|
-          lines << '' if cpl_index > 0
-          marker = current_composition?( cpl ) ? "#{ colorize( '▶', :accent ) } " : '  '
-          lines << "#{ marker }#{ composition_summary_text( cpl ) }"
-          lines.concat composition_detail_lines( cpl, false, width )
-        end
-        lines
-      end
-
       def compact_composition_lines( cpls, state, width, visible_size = nil )
         state.reset_row_offsets
         reset_panel_rows( :compositions )
@@ -984,118 +992,12 @@ module DcpInspect
           toggle = open ? '▾' : '▸'
           summary = "#{ marker } #{ toggle } #{ composition_summary_text( cpl ) }"
           lines << focus_line( summary, selected )
-          lines.concat composition_detail_lines( cpl, true, width, lines.size ) if open
+          lines.concat composition_details(cpl, width) if open
         end
         clamp_panel_row_selection!( :compositions )
         row_to_show = focused_panel == :compositions ? @panel_selected_rows[ :compositions ] : nil
         ensure_panel_cursor_visible( :compositions, row_to_show, visible_size, lines.size )
         lines
-      end
-
-      def composition_detail_lines( cpl, tree_mode, width = nil, base_row = 0 )
-        chips = [ cpl.type, cpl.content_kind, cpl.language ].compact.reject { |v| v.to_s.empty? || v == '[Empty]' }
-        complete = { pending: (@finished_at ? 'unchecked' : 'checks pending'), complete: 'complete', incomplete: 'incomplete',
-                     external: 'external assets required', warning: 'composition warning' }.fetch(cpl.completeness_status)
-        cpl_status_line = "#{ chips.join( '  ' ) }  #{ complete }  #{ signature_schema_label( cpl ) }"
-        lines = []
-        add_line = lambda do |line|
-          row = remember_panel_row( :compositions, :subject => cpl )
-          lines << focus_line( line, selected_panel_row?( :compositions, row ) )
-        end
-
-        if cpl.reels.empty?
-          if tree_mode
-            add_line.call( "  ├─ #{ cpl_status_line }" )
-            add_line.call( colorize( (@finished_at ? '  └─ No reels available' : '  └─ Reels pending'), :muted ) )
-          else
-            add_line.call( "  #{ cpl_status_line }" )
-            add_line.call( colorize( (@finished_at ? '  No reels available' : '  Reels pending'), :muted ) )
-          end
-          return lines
-        end
-
-        if tree_mode
-          add_line.call( "  ├─ #{ cpl_status_line }" )
-        else
-          add_line.call( "  #{ cpl_status_line }" )
-        end
-        lines.concat composition_reel_lines( cpl, tree_mode, width )
-        lines
-      end
-
-      def composition_reel_lines( cpl, tree_mode, width = nil )
-        lines = []
-        reels = cpl.reels.sort_by { |reel| reel.number.to_i }
-        reels.each_with_index do |reel, reel_index|
-          if tree_mode
-            reel_connector = reel_index == reels.size - 1 ? '└' : '├'
-            reel_branch = "#{ reel_connector }─"
-            row = remember_panel_row( :compositions, :subject => reel )
-            lines << focus_line( "  #{ reel_branch } R#{ reel.number.to_s.rjust( 2, '0' ) }", selected_panel_row?( :compositions, row ) )
-            asset_prefix = reel_index == reels.size - 1 ? '     ' : '  │  '
-          else
-            row = remember_panel_row( :compositions, :subject => reel )
-            lines << focus_line( "  R#{ reel.number.to_s.rjust( 2, '0' ) }", selected_panel_row?( :compositions, row ) )
-            asset_prefix = '  │  '
-          end
-          reel_assets = reel.assets
-          reel_assets.each_with_index do |asset, asset_index|
-            duration = aligned_duration(asset.duration, asset.exact_edit_rate || asset.edit_rate)
-            rate = asset.edit_rate ? format( '%6.2f', asset.edit_rate ) : '  ?.??'
-            resolved = asset.resolved ? colorize( 'resolved', :ok ) : colorize(@finished_at ? 'unavailable' : 'pending', :warn)
-            connector = asset_index == reel_assets.size - 1 ? '└' : '├'
-            branch = current_reel_asset?( asset ) ? "#{ connector }#{ colorize( '▶', :accent ) }" : "#{ connector }─"
-            line = "#{ asset_prefix }#{ branch} #{ duration }  @#{ rate }  #{ asset.kind.to_s.ljust( 20 ) }  #{ short_id( asset.id ) }  #{ resolved }"
-            line = "#{ line }  #{ audio_detail_text( asset ) }" if asset.details && ! asset.details.to_s.empty?
-            continuation = "#{ asset_prefix }#{ asset_index == reel_assets.size - 1 ? '   ' : '│  ' }  "
-            wrap_timeline_line( line, continuation, width ).each do |wrapped_line|
-              row = remember_panel_row( :compositions, :subject => asset )
-              lines << focus_line( wrapped_line, selected_panel_row?( :compositions, row ) )
-            end
-          end
-        end
-        lines
-      end
-
-      def composition_summary_text( cpl )
-        "#{ colorize( short_id( cpl.id ), :info ) }  #{ cpl.title || cpl.annotation || compact_path( cpl.path ) || short_id( cpl.id ) }"
-      end
-
-      def audio_detail_text( asset )
-        details = "(#{ asset.details })"
-        return details unless asset.kind.to_s == 'MainSound'
-
-        role = if asset.details.include?( '[OK]' )
-                 :ok
-               elsif asset.details.include?( '[WARN' )
-                 :warn
-               elsif asset.details.include?( '[LOW]' ) || asset.details.include?( '[LOUD]' )
-                 :error
-               else
-                 :muted
-               end
-        colorize( details, role )
-      end
-
-      def wrap_timeline_line( line, continuation_prefix, width )
-        return [ line ] unless width && width > display_width( continuation_prefix ) + 8
-        return [ line ] if display_width( line ) <= width
-
-        leading = line.to_s[ /\A\s*/ ] || ''
-        words = line.to_s[ leading.size..-1 ].to_s.split( /\s+/ )
-        lines = []
-        current = leading.dup
-        words.each do |word|
-          candidate = current.strip.empty? ? "#{ current }#{ word }" : "#{ current } #{ word }"
-          if display_width( candidate ) <= width
-            current = candidate
-          else
-            lines << current.rstrip unless current.strip.empty?
-            current = "#{ continuation_prefix }#{ word }"
-          end
-        end
-        lines << current.rstrip unless current.strip.empty?
-        lines.empty? ? [ line ] : lines
       end
 
       def composition_expanded?( cpl )
@@ -1173,6 +1075,7 @@ module DcpInspect
       end
 
       def current_reel_asset?( reel_asset )
+        return reel_asset.equal?(@current_subject) if @current_subject.is_a?(ReelAsset)
         current_reel_asset_ids.include?( reel_asset.id ) ||
           ( @current_hash_asset && reel_asset.asset == @current_hash_asset ) ||
           ( @current_subject.is_a?( ReelAsset ) && reel_asset == @current_subject )
@@ -1420,6 +1323,9 @@ module DcpInspect
           @events_seen += 1
           if event.kind == :check
             @failed_checks << event if event.data[:status] == :error
+            if event.data[:status] == :info || (event.data[:status] == :ok && %i[jpeg2000 iab subtitles].include?(event.data[:kind]))
+              @info_checks << event
+            end
             @skipped_checks += 1 if event.data[:status] == :skipped
           elsif !event.data[:hash_status]
             @finding_context = nil
@@ -1427,42 +1333,66 @@ module DcpInspect
         end
       end
 
-      def findings_lines( width = nil )
-        return [ 'Waiting for checks' ] unless @run
+      def selection_path
+        subject = @findings_subject
+        subject = subject.asset if subject.is_a?(Model::ReelAsset)
+        return File.expand_path(subject.base_path, @root_path) if subject.is_a?(Model::DcpPackage)
+        return unless subject.respond_to?(:absolute_path)
+
+        subject.absolute_path
+      end
+
+      def information_entries
+        entries = (@result_paths + (@summary - run_note_lines)).map { |text| { level: :info, text: text } }
+        known = entries.to_h { |entry| [entry[:text], true] }
+        @info_checks.each do |event|
+          text = clean_text(event.data[:message]).strip
+          next if text.empty? || known.key?(text)
+
+          if event.subject.is_a?(CompositionPlaylist) && !text.start_with?('CPL ')
+            text = "CPL #{event.subject.id}: #{text}"
+          end
+          entries << { level: :info, text: text, subject: event.subject }
+        end
+        entries
+      end
+
+      def findings_lines(width = nil)
+        return ['Waiting for checks'] unless @run
 
         sync_findings_selection
         index_events
-        checks = @failed_checks.reverse
-        diagnostics = diagnostic_entries
-        reported = diagnostics.to_h { |entry| [entry[:text], true] }
-        checks.reject! do |event|
-          message = clean_text(event.data[:message]).strip
-          reported.key?(message) || (event.data[:kind] == :composition && message.start_with?('Composition validation failed: '))
+        show_info = %i[all info].include?(@filter)
+        entries = diagnostic_entries.select { |entry| @filter == :all || entry[:level] == @filter }
+        if %i[all error].include?(@filter)
+          reported = entries.to_h { |entry| [entry[:text], true] }
+          @failed_checks.reverse_each do |event|
+            message = clean_text(event.data[:message]).strip
+            next if reported.key?(message)
+            next if event.data[:kind] == :composition && message.start_with?('Composition validation failed: ')
+
+            entries << { level: :error, text: message, subject: event.subject, event: event }
+          end
         end
+        entries.concat(information_entries) if show_info
         lines = [findings_status_line]
         if @findings_subject
-          context = finding_context unless checks.empty? && diagnostics.empty?
-          related_checks, checks = checks.partition { |event| related_finding?(context, event.data[:message], event.subject) }
-          related_diagnostics, diagnostics = diagnostics.partition { |entry| related_finding?(context, entry[:text]) }
+          context = finding_context unless entries.empty?
+          related, entries = entries.partition { |entry| related_finding?(context, entry[:text], entry[:subject]) }
           lines << colorize("Related to #{finding_selection_label}", :title)
-          lines.concat related_diagnostics.map { |entry| diagnostic_line(entry) }
-          lines.concat related_checks.map { |event| check_event_line(event) }
-          lines << 'No findings recorded for this selection' if related_checks.empty? && related_diagnostics.empty?
+          lines.concat related.map { |entry| diagnostic_line(entry) }
+          lines << 'No findings recorded for this selection' if related.empty?
+          path = selection_path if show_info
+          lines << colorize("Path  #{path}", :muted) if path
           lines << ''
           lines << colorize('Other findings', :title)
         end
-        notes = run_note_lines
-        lines << run_note_summary(notes) if notes.any?
-        if checks.any?
-          lines << colorize('Failed checks', :title)
-          lines.concat checks.map { |event| check_event_line(event) }
+        if show_info
+          notes = run_note_lines
+          lines << run_note_summary(notes) if notes.any?
+          lines << colorize("#{@skipped_checks} skipped check#{plural_suffix(@skipped_checks)}", :warn) if @skipped_checks.positive?
         end
-        skipped = @skipped_checks
-        lines << colorize("#{skipped} skipped check#{plural_suffix(skipped)}", :warn) if skipped > 0
-        if diagnostics.any?
-          lines << colorize('Diagnostics', :title)
-          lines.concat diagnostics.map { |entry| diagnostic_line(entry) }
-        end
+        lines.concat entries.map { |entry| diagnostic_line(entry) }
         width ? lines.flat_map { |line| wrap_finding(line, width) } : lines
       end
 
@@ -1494,6 +1424,10 @@ module DcpInspect
         @summary.select do |line|
           line =~ /\A(?:Hash checks skipped|Schema checks skipped|Audio analysis skipped|PNG asset hash checks skipped|J2K header inspection skipped)/
         end
+      end
+
+      def findings_title
+        @filter == :all ? 'Findings' : "Findings [#{@filter}]"
       end
 
       def findings_status_line
@@ -1534,6 +1468,7 @@ module DcpInspect
       end
 
       def diagnostic_line( entry )
+        return check_event_line(entry[:event]) if entry[:event]
         role = case entry[ :level ]
         when :error then :error
         when :hint then :warn
