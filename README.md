@@ -394,12 +394,16 @@ Run the standalone CLI from this checkout, keeping `lib/`, `VERSION`, and
 ## Fullscreen inspection
 
 Run `./dcp_inspect --tfs /path/to/DCP` in an interactive terminal. The
-dashboard follows the current check and shows the exit status when the run
-finishes. It redraws on resize. Small terminals show one panel at a time.
+dashboard keeps panel boundaries steady as checks run, even when you change
+focus or filter Findings. Expanding or collapsing a section redistributes
+space. When inspection finishes, the three panels take over the space used
+by Now and the header shows the exit status. The dashboard redraws on resize.
+Small terminals show one panel at a time.
 
 | Key | Action |
 | --- | --- |
 | Tab / Shift-Tab | Move forward or back through Package Tree, Compositions and Findings. |
+| Space | Maximize the focused panel or restore the dashboard. Tab also works while maximized. |
 | ↑ / ↓ | Select a row or scroll Findings. Page Up / Page Down moves five rows. |
 | Enter | Expand or collapse a package, AssetMap, composition, marker list or individual reel. |
 | `e` / `h` / `i` / `s` | Open Findings for errors, hints, information or signature information. |

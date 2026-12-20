@@ -133,10 +133,9 @@ class TFSReviewTest < Minitest::Test
   end
 
   def test_adaptive_layout_gives_unused_space_to_busy_panels
-    assert_equal [3, 3, 16], @ui.send(:vertical_panel_heights, 22, [1, 1, 60])
-    @ui.send(:focus_next_panel)
-    assert_equal [5, 7, 5], @ui.send(:vertical_panel_heights, 17, [20, 20, 20])
     @ui.finish(7)
+    assert_equal [3, 3, 16], @ui.send(:vertical_panel_heights, 22, [1, 1, 60], nil)
+    assert_equal [5, 7, 5], @ui.send(:vertical_panel_heights, 17, [20, 20, 20], 1)
     [14, 16, 24].product([51, 80, 120]).each do |height, width|
       @ui.instance_variable_set(:@size, [height, width])
       frame = @ui.build_frame
@@ -211,5 +210,85 @@ class TFSReviewTest < Minitest::Test
     assert_includes @ui.send(:metric_line), 'skipped 1  fail 1'
     assert_includes @ui.send(:hash_state_label, @picture.asset), 'missing hash'
     assert_includes @ui.send(:hash_state_label, @sound.asset), 'unchecked'
+  end
+
+  def panel_starts(frame)
+    frame.each_index.select { |i| frame[i].start_with?('╭') }
+  end
+
+  def test_live_boundaries_hold_through_hashing_new_results_and_focus_changes
+    sizes = [[21, 60], [24, 80], [40, 120]]
+    starts = sizes.to_h { |size| [size, panel_starts(@ui.build_frame(size))] }
+    assert_equal [3, 8, 13, 18], starts[[24, 80]]
+    @picture.asset.hash_status = 'checking'
+    @run.event(:asset, @picture.asset, hash_status: 'checking')
+    @ui.progress('53% [====] ETA 00:01 Elapsed 00:02')
+    frame = @ui.build_frame([24, 80])
+    assert_equal starts[[24, 80]], panel_starts(frame)
+    assert_includes frame[4], 'Hashing pic-id'
+    assert_includes frame[5], 'CPL cpl-id R1 MainPicture'
+    assert_includes frame[6], '53%'
+    20.times do |index|
+      @run.composition("cpl-#{index}", title: "Composition #{index}")
+      @run.assetmap("am-#{index}", base: "/inspection/#{index}")
+      @hints << "Hint #{index}"
+    end
+    @picture.asset.hash_status = 'OK'
+    @run.add_check(@picture.asset, :hash, :ok)
+    sizes.each do |size|
+      ["\t", 'e', 'h', 'a', "\t"].each do |key|
+        @ui.send(:handle_keypress, key)
+        assert_equal starts[size], panel_starts(@ui.build_frame(size))
+      end
+    end
+    @ui.finish(0)
+    finished = panel_starts(@ui.build_frame([24, 80]))
+    assert_equal 3, finished.length
+    assert_equal 3, finished.first
+    ["\t", 'e', 'h', 'a'].each do |key|
+      @ui.send(:handle_keypress, key)
+      assert_equal finished, panel_starts(@ui.build_frame([24, 80]))
+    end
+  end
+
+  def test_explicit_reflow_and_maximized_navigation
+    @ui.send(:handle_keypress, "\t")
+    before = panel_starts(@ui.build_frame)
+    @ui.send(:handle_keypress, "\r")
+    expanded = panel_starts(@ui.build_frame)
+    refute_equal before, expanded
+    30.times { |index| @hints << "More hints #{index}" }
+    assert_equal expanded, panel_starts(@ui.build_frame)
+    @ui.send(:handle_keypress, ' ')
+    large = @ui.build_frame
+    assert_empty panel_starts(large)
+    assert_includes large.first, 'Compositions (2/3)  [maximized]'
+    assert_includes large.last, 'Space: restore'
+    assert_includes large.join, 'MainPicture'
+    @ui.send(:handle_keypress, "\t")
+    assert_includes @ui.build_frame.first, 'Findings (3/3)  [maximized]'
+    @ui.send(:handle_keypress, ' ')
+    assert_equal expanded, panel_starts(@ui.build_frame)
+    @ui.send(:focus_previous_panel)
+    @ui.send(:handle_keypress, "\r")
+    refute_includes @ui.build_frame.join, 'MainPicture'
+  end
+
+  def test_findings_scroll_survives_maximize_and_restore
+    60.times { |i| @errors << "Issue #{i}" }
+    @ui.finish(1)
+    @ui.send(:handle_keypress, 'e')
+    @ui.build_frame
+    @ui.send(:navigate_focused_panel, 1000)
+    before = @ui.build_frame
+    @ui.send(:handle_keypress, ' ')
+    @ui.build_frame
+    @ui.send(:handle_keypress, ' ')
+    assert_equal before, @ui.build_frame
+    @ui.send(:handle_keypress, ' ')
+    @ui.build_frame
+    @ui.send(:navigate_focused_panel, -5)
+    @ui.send(:handle_keypress, ' ')
+    refute_equal before, @ui.build_frame
   end
 end

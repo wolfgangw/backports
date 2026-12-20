@@ -29,6 +29,12 @@ class TFSApplicationTest < Minitest::Test
         begin
           reader.winsize = [32, 132]
           read_until(reader, 'q: leave')
+          writer.write(' ')
+          read_until(reader, 'Package Tree (1/3)  [maximized]')
+          writer.write("\t")
+          read_until(reader, 'Compositions (2/3)  [maximized]')
+          writer.write(' ')
+          read_until(reader, 'Space: maximize')
           writer.write('i')
           read_until(reader, 'Findings [info]')
           reader.winsize = [12, 118]

@@ -125,6 +125,7 @@ module DcpInspect
       ANSI_RE = /\e\[[0-9;?]*[ -\/]*[@-~]/
 
       FILTERS = { 'a' => :all, 'e' => :error, 'h' => :hint, 'i' => :info, 's' => :siginfo }.freeze
+      NOW_HEIGHT = 5
 
       attr_reader :active
       attr_writer :asdcplib_version
@@ -156,6 +157,9 @@ module DcpInspect
         @render_mutex = Mutex.new
         @focusable_panels = [ :package_tree, :compositions, :findings ]
         @focused_panel_index = 0
+        @maximized = false
+        @layout_size = nil
+        @layout_priority = nil
         @panel_scroll_offsets = Hash.new( 0 )
         @panel_cursor_rows = {}
         @panel_selected_rows = Hash.new( 0 )
@@ -313,12 +317,12 @@ module DcpInspect
         height, terminal_width = size
         height = [ height, 1 ].max
         width = [ terminal_width - 1, 1 ].max
-        return compact_frame(height, width) if height < (@finished_at ? 14 : 21) || width < 50
+        return compact_frame(height, width) if @maximized || height < (@finished_at ? 14 : 21) || width < 50
 
         lines = header_lines(width)
         lines.concat now_panel(width) unless @finished_at
         contents = [structure_lines(nil, width - 2), composition_lines(nil, width - 2), findings_lines(width - 2)]
-        heights = vertical_panel_heights(height - lines.size - 1, contents.map(&:size))
+        heights = panel_heights(height - lines.size - 1, width, contents)
         @focusable_panels.each_with_index do |key, index|
           lines.concat panel(panel_name(key), contents[index], width, heights[index], key)
         end
@@ -334,18 +338,22 @@ module DcpInspect
 
       def footer(width)
         action = focused_panel == :findings ? 'a: all  e: errors  h: hints  i: info  s: signatures' : 'Enter: expand/collapse'
+        short_action = focused_panel == :findings ? 'a/e/h/i/s' : 'Enter'
+        zoom = @maximized ? 'Space: restore' : 'Space: maximize'
         quit = @finished_at ? 'q: leave' : 'q: quit inspection'
-        ["Tab: panel  Shift-Tab: back  ↑↓ PgUp/PgDn  #{action}  #{quit}",
-         "Tab: panel  ↑↓  #{action}  q: quit",
-         "Tab: panel  ↑↓  #{focused_panel == :findings ? 'a/e/h/i/s' : 'Enter'}  q: quit",
+        ["Tab: panel  Shift-Tab: back  ↑↓ PgUp/PgDn  #{action}  #{zoom}  #{quit}",
+         "Tab: panel  ↑↓  #{action}  #{zoom}  #{quit}",
+         "Tab: panel  ↑↓  #{short_action}  #{zoom}  q: quit",
+         "Tab  ↑↓  #{short_action}  Space  q",
          'Tab  ↑↓  q: quit'].find { |text| display_width(text) <= width } || 'Tab q'
       end
 
-      # On small terminals, dedicate the body to the selected panel.
+      # Use the same single-panel view for small terminals and Space.
       def compact_frame(height, width)
         return [fit_line('Enlarge terminal (3 rows minimum)', width)] * height if height < 3
 
         title = "#{panel_name(focused_panel)} (#{@focused_panel_index + 1}/3)"
+        title += '  [maximized]' if @maximized
         lines = [fit_line(title, width)]
         if height >= 6
           activity = if @finished_at
@@ -360,13 +368,18 @@ module DcpInspect
           lines << fit_line(activity, width)
         end
         available = height - lines.size - 1
+        # Keep wrapping identical to the bordered view when maximizing.
+        inner = @maximized && width >= 50 ? width - 2 : width
         content = case focused_panel
-        when :package_tree then structure_lines(available, width)
-        when :compositions then composition_lines(available, width)
-        else findings_lines(width)
+        when :package_tree then structure_lines(available, inner)
+        when :compositions then composition_lines(available, inner)
+        else findings_lines(inner)
         end
         sync_findings_selection
         offset = panel_scroll_offset(focused_panel, content.size, available)
+        if content.size > available
+          lines[0] = fit_line("#{title}  #{offset + 1}–#{offset + available}/#{content.size}", width)
+        end
         lines.concat fit_lines(content, width, available, offset)
         lines << fit_line('', width) while lines.size < height - 1
         lines << fit_line(footer(width), width)
@@ -377,11 +390,28 @@ module DcpInspect
         [ console_size[ 1 ] - 1, 1 ].max
       end
 
-      # One visible row per panel, then give focus twice the weight until
-      # each panel fits its contents. Leave any spare space under Findings.
-      def vertical_panel_heights(body_height, sizes)
-        heights = [3, 3, 3]
-        order = [@focused_panel_index, 0, 1, 2]
+      # Keep boundaries fixed across incoming events, filter changes and Tab.
+      # Completion releases the Now rows. Enter explicitly requests a reflow.
+      def panel_heights(body_height, width, contents)
+        size = [body_height, width, @finished_at]
+        return @panel_heights if @layout_size == size
+
+        @panel_heights = if !@finished_at && !@layout_priority
+          # Discovery starts with empty trees. Reserve space for all three.
+          rows, extra = body_height.divmod(3)
+          [rows, rows + extra / 2, rows + (extra + 1) / 2]
+        else
+          vertical_panel_heights(body_height, contents.map(&:size), @layout_priority)
+        end
+        @layout_size = size
+        @panel_heights
+      end
+
+      def vertical_panel_heights(body_height, sizes, priority)
+        # An empty live panel can still fill up. After completion a single
+        # row is enough for a collapsed package or an empty composition list.
+        heights = @finished_at ? [3, 3, 3] : [4, 4, 4]
+        order = [2, priority, 0, 1].compact
         remaining = body_height - heights.sum
         while remaining.positive?
           order = order.select { |index| heights[index] - 2 < sizes[index] }
@@ -457,7 +487,16 @@ module DcpInspect
           return
         end
         case key
+        when ' '
+          if @maximized
+            @panel_scroll_offsets[:findings] = @restore_findings_offset if @restore_findings_offset
+          else
+            @restore_findings_offset = @panel_scroll_offsets[:findings]
+          end
+          @maximized = !@maximized
+          render(true)
         when *FILTERS.keys
+          @restore_findings_offset = nil
           @filter = FILTERS.fetch(key)
           @focused_panel_index = @focusable_panels.index(:findings)
           @panel_scroll_offsets[:findings] = 0
@@ -528,6 +567,7 @@ module DcpInspect
 
       def scroll_focused_panel( amount )
         panel = focused_panel
+        @restore_findings_offset = nil
         @panel_scroll_offsets[ panel ] = [ @panel_scroll_offsets[ panel ].to_i + amount, 0 ].max
         render( true )
       end
@@ -559,7 +599,7 @@ module DcpInspect
 
       def toggle_selected_panel_row( panel_key )
         action = @panel_row_actions[ panel_key ][ @panel_selected_rows[ panel_key ].to_i ]
-        return unless action
+        return unless action && action[:toggle]
 
         case action[ :toggle ]
         when :collapsible
@@ -570,6 +610,8 @@ module DcpInspect
           am = action[ :subject ]
           @collapsed_assetmaps[ am.id ] = assetmap_open?( am ) ? true : false if am
         end
+        @layout_priority = @focusable_panels.index(panel_key)
+        @layout_size = nil
       end
 
       def remember_panel_row(panel, action)
@@ -703,8 +745,9 @@ module DcpInspect
         current = @current_hash_asset
         lines = []
         if current
-          lines << colorize( "Hashing #{ short_id( current.id ) }", :accent )
-          lines.concat asset_context_lines( current )
+          path = compact_path(current.assetmap_path || current.packing_list_path || current.absolute_path)
+          lines << "#{colorize("Hashing #{short_id(current.id)}", :accent)}  #{path}"
+          lines << hash_context(current)
           lines << hash_progress_line( current, [ width - 2, 1 ].max )
         else
           lines << colorize( @activity, :accent )
@@ -721,7 +764,7 @@ module DcpInspect
           audio = @audio_progress
           lines << (audio ? audio_progress_tfs_line(width - 2, audio) : colorize(@progress || 'Waiting for next model update', :muted))
         end
-        panel('Now', lines, width, lines.size + 2)
+        panel('Now', lines, width, NOW_HEIGHT)
       end
 
       def parse_hash_progress( text )
@@ -1029,6 +1072,7 @@ module DcpInspect
 
         @finding_context = nil
         @findings_subject = subject
+        @restore_findings_offset = nil
         @panel_scroll_offsets[:findings] = 0
       end
 
@@ -1475,18 +1519,14 @@ module DcpInspect
         end
       end
 
-      def asset_context_lines( asset )
-        lines = []
-        package = asset.assetmap && asset.assetmap.package ? compact_path( asset.assetmap.package.base_path ) : compact_path( @root_path )
-        lines << "DCP #{ package.empty? ? '.' : package }  AssetMap #{ asset.assetmap ? short_id( asset.assetmap.id ) : 'unknown' }  PKL #{ asset.packing_lists.map { |pkl| short_id( pkl.id ) }.join( ', ' ) }"
-        if asset.reel_references.any?
-          refs = asset.reel_references.map { |ref| "CPL #{ short_id( ref.reel.composition.id ) } R#{ ref.reel.number } #{ ref.kind }" }
-          lines << refs.join( '  ' )
-        else
-          lines << 'No CPL reel reference known for this asset'
-        end
-        lines << compact_path( asset.assetmap_path || asset.packing_list_path || asset.absolute_path )
-        lines
+      def hash_context(asset)
+        package = compact_path(asset.assetmap&.package&.base_path || @root_path)
+        pkls = asset.packing_lists.map { |pkl| short_id(pkl.id) }
+        refs = asset.reel_references.map { |ref| "CPL #{short_id(ref.reel.composition.id)} R#{ref.reel.number} #{ref.kind}" }
+        ["AM #{asset.assetmap ? short_id(asset.assetmap.id) : 'unknown'}",
+         "PKL #{pkls.empty? ? 'unknown' : pkls.join(', ')}",
+         refs.empty? ? 'No known CPL reel reference' : refs.join('  '),
+         "DCP #{package.empty? ? '.' : package}"].join('  ')
       end
 
       def status_token( node )
