@@ -3,6 +3,7 @@ require 'minitest/autorun'
 require 'nokogiri'
 require_relative 'support/inspection_fixture'
 require_relative '../lib/dcp_inspect/inspection/timed_text'
+require_relative '../lib/dcp_inspect/inspection/open_captions'
 
 class TimedTextTest < Minitest::Test
   include InspectionFixture
@@ -127,25 +128,32 @@ class TimedTextTest < Minitest::Test
       errors.call.map { |f| f[:message].split.first(2).join(' ') }.sort
   end
 
+  def caption_track(xml)
+    track = DcpInspect::Inspection::OpenCaptions::Track.new(reel: 1, origin: 0, edit_rate: 24, entry_point: 0, duration: 240)
+    summary = Checker.new(xml, caption_track: track).summary
+    refute summary.key?(:bracketed_texts)
+    track
+  end
+
   def test_bracketed_text_collates_nested_markup_and_ignores_outer_whitespace
     body = '<Text><Font Id="font">[</Font>door slams<Font Id="font">]</Font></Text>' \
       "<Text>\n  [LAUGHS]\u00A0</Text><Text>[not closed</Text><Text>Hello [aside]</Text><Text>[</Text>"
-    summary = Checker.new(document(spot(1, '00:00:01:000', '00:00:02:000', body))).summary
-    assert_equal 5, summary[:text_count]
-    assert_equal ['[door slams]', '[LAUGHS]'], summary[:bracketed_texts].map { |text| text[:text] }
-    assert_equal ['1/1'], summary[:bracketed_texts].map { |text| text[:seconds] }.uniq
+    track = caption_track(document(spot(1, '00:00:01:000', '00:00:02:000', body)))
+    assert_equal 5, track.texts
+    assert_equal ['[door slams]', '[LAUGHS]'], track.matches.map { |text| text[:text] }
+    assert_equal ['1/1'], track.matches.map { |text| text[:seconds].to_s }.uniq
   end
 
   def test_bracketed_text_time_is_relative_to_smpte_start_time
     xml = document(spot(1, '01:00:01:00', '01:00:02:00', '<Text>[music]</Text>'), smpte: true, extra: '<StartTime>01:00:00:00</StartTime>')
-    assert_equal [{ text: '[music]', seconds: '1/1' }], Checker.new(xml).summary[:bracketed_texts]
+    assert_equal ['[music]', Rational(1)], caption_track(xml).matches.first.values_at(:text, :seconds)
   end
 
   def test_bracketed_text_accepts_parentheses_and_slashes_as_matching_pairs
     body = '<Text>(door slams)</Text><Text>/music/</Text><Text>[mixed)</Text><Text>(mixed/</Text>' \
-      '<Text>/</Text><Text>and/or</Text><Text>Hello (aside)</Text>'
-    summary = Checker.new(document(spot(1, '00:00:01:000', '00:00:02:000', body))).summary
-    assert_equal 7, summary[:text_count]
-    assert_equal ['(door slams)', '/music/'], summary[:bracketed_texts].map { |text| text[:text] }
+      '<Text>/</Text><Text>and/or</Text><Text>Hello (aside)</Text><Text>[]</Text><Text>( )</Text><Text>//</Text>'
+    track = caption_track(document(spot(1, '00:00:01:000', '00:00:02:000', body)))
+    assert_equal 10, track.texts
+    assert_equal ['(door slams)', '/music/'], track.matches.map { |text| text[:text] }
   end
 end
