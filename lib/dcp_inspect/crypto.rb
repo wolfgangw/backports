@@ -328,7 +328,7 @@ module DcpInspect
             else
               siginfo << "Certificate #{ cert_moniker.inspect } will expire in #{ distance_of_time_in_words( cert_not_after_dt, now_dt ) } (#{ datetime_friendly_mmmddyyyy cert_not_before_dt }-#{ datetime_friendly_mmmddyyyy cert_not_after_dt })"
             end
-          rescue Exception => e
+          rescue StandardError => e
             errors << e.message
           end
 
@@ -366,7 +366,7 @@ module DcpInspect
             check = cert.verify issuer.public_key
             context_errors[ cert.subject.to_s ] << 'Verification with issuer public key failed ❌' if check == false
             verification << check
-          rescue Exception => e
+          rescue StandardError => e
             context_errors[cert.subject.to_s] << "Verification with issuer public key failed: #{e.message}"
             verification << false
           end
@@ -717,7 +717,7 @@ module DcpInspect
           begin
             pem = pemify( c.text )
             certs << OpenSSL::X509::Certificate.new( pem )
-          rescue Exception => e
+          rescue StandardError => e
             @messages << e.inspect
           end
         end

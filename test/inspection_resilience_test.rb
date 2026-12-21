@@ -112,6 +112,19 @@ class InspectionResilienceTest < Minitest::Test
     end
   end
 
+  def test_schema_failure_is_a_finding_but_cancellation_propagates
+    runtime = Runtime.allocate
+    findings = DcpInspect::Inspection::Findings.new
+    validate = -> { runtime.send(:validate_document_schema, findings, nil, nil, nil, "CPL", model: nil, inspection_run: nil) }
+    failure = Interrupt.new
+    runtime.define_singleton_method(:schema_validate_xml) { |*| raise failure }
+    assert_raises(Interrupt) { validate.call }
+    assert_empty findings.errors
+    failure = RuntimeError.new("bad schema")
+    refute validate.call.first
+    assert_includes findings.errors.first, "bad schema"
+  end
+
   def test_missing_namespaces_are_reported
     {"ASSETMAP" => V::Interop_am, "PKL.xml" => V::Interop_pkl, "CPL.xml" => V::Interop_cpl}.each do |file, ns|
       with_inspection_fixture do

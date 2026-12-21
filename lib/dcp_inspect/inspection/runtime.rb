@@ -471,7 +471,7 @@ def validate_document_schema(findings, xml, source_file, id, type_indicator, mod
   end
   report_line = "#{label}: Schema check: #{valid ? 'OK ✅' : "Errors ❌ (See #{error_output})"}#{report_suffix}"
   [valid, report_line]
-rescue Exception => e
+rescue StandardError => e
   message = "#{type_indicator} #{id.nil? ? id.inspect : id}: Exception in Schema check ❌: #{e.message}"
   findings.error(message, subject: model)
   if model
@@ -646,7 +646,7 @@ def write_model_dump( options, inspection )
       tfs_dashboard&.result_path("Model JSON", options.dump_model)
       @logger.info "Wrote inspection model to #{ options.dump_model }"
     end
-  rescue Exception => e
+  rescue StandardError => e
     @logger.info "Could not write inspection model #{ options.dump_model.inspect }: #{ e.message }"
     raise DcpInspect::Inspection::Error.new("Could not write inspection model #{options.dump_model.inspect}: #{e.message}", LOGFILE_WRITE_ERROR)
   end
@@ -661,7 +661,7 @@ def write_result_dump( options, inspection )
   )
   File.write(options.dump_result, JSON.pretty_generate(payload) + "\n")
   tfs_dashboard&.result_path("Result JSON", options.dump_result)
-rescue Exception => e
+rescue StandardError => e
   @logger.info "Could not write inspection result #{ options.dump_result.inspect }: #{ e.message }"
   raise DcpInspect::Inspection::Error.new("Could not write inspection result #{options.dump_result.inspect}: #{e.message}", LOGFILE_WRITE_ERROR)
 end

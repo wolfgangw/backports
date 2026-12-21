@@ -395,7 +395,7 @@ module DcpInspect
               begin
                 issue_date_dt = DateTime.parse(issue_date.text)
                 now_dt = DateTime.now
-              rescue Exception
+              rescue StandardError
                 errors << "CPL #{cpl_id}: Can not parse IssueDate #{issue_date.text.inspect} ❌"
                 state[:cpl_errors] = true
               end
@@ -673,7 +673,7 @@ module DcpInspect
 
           begin
             state[:reels_report] << "#{format('%6s', duration)}  #{Timing.format_units(duration, edit_rate)} @ #{edit_rate}  Entry #{Timing.format_units(entry_point, edit_rate)}  #{asset_id.to_s.split('-').first}  #{asset.node_name}\t(#{meta_report})"
-          rescue Exception => e
+          rescue StandardError => e
             errors << "#{cpl_reel}: Duration #{duration}: EditRate #{edit_rate}: #{e.message}"
             state[:cpl_errors] = true
           end
