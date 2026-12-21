@@ -77,11 +77,11 @@ module DcpInspect
           end
           stats = parse_ffmpeg_audio_analysis(text)
           unless stats[:integrated_lufs] && stats[:lra_lu] && stats[:true_peak_dbfs] && stats.dig(:pk_lev_db, :overall)
-            raise AudioAnalysis::Error, 'ffmpeg returned incomplete programme measurements'
+            raise CompositionAudio::Error, 'ffmpeg returned incomplete programme measurements'
           end
           @logger.info "#{label}: Audio analysis: Done"
           stats.merge(channel_mapping: layout, reels: segments.size, samples: samples)
-        rescue AudioAnalysis::Error, SystemCallError => error
+        rescue CompositionAudio::Error, SystemCallError => error
           { error: error.message }
         end
 

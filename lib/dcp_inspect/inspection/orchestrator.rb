@@ -865,7 +865,7 @@ module DcpInspect
         pkls = pkls.flatten
         cpls = cpls.flatten
         execution_time_seconds = Time.now - @started_at
-        execution_time = Timecode.new( execution_time_seconds.round, 60 ).to_s
+        execution_time = Timing.format_units([execution_time_seconds.round, 0].max, 60)
         total_size = "#{ packages_size_actual == packages_size_listed ? packages_size_actual.to_k : packages_size_actual.to_k + ' (Listed total: ' + packages_size_listed.to_k + ')' }"
         pkls_signature_info = "#{ @signed_pkls_count } signed#{ @signed_pkls_count > 0 ? '/' + @signed_pkls_verified_count.to_s + ' verified' : '' }"
         pkls_signature_info += ' ❌' unless @signed_pkls_verified_count == @signed_pkls_count

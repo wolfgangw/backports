@@ -1,6 +1,5 @@
 # encoding: utf-8
 require_relative "orchestrator"
-require_relative "audio_analysis"
 require_relative "metadata_checks"
 require_relative "timing"
 require_relative "markers"
@@ -35,9 +34,9 @@ require_relative "composition_reporting"
 module DcpInspect
   module Inspection
     class Runtime
+      include DcpInspect::Support::TimeFormatting
 AppName = File.basename( $0 )
 AppVersion = "v#{ DcpInspect::VERSION }"
-AppStartSeconds = Time.now
 XSDDir = File.expand_path('../../../xsd', __dir__)
 #
 # dcp_inspect is a tool for deep inspection and validation of digital
@@ -297,12 +296,6 @@ class ::Nokogiri::XML::Document
       hash
     end
   end
-  def collect_all_namespaces_prefix_keys
-    xpath( "//namespace::*" ).inject( {} ) do |hash, ns|
-      ( hash[ ns.prefix ] ||= [] ) << ns.href unless ( hash[ ns.prefix ] and hash[ ns.prefix ].include? ns.href )
-      hash
-    end
-  end
 end
 
 
@@ -315,16 +308,6 @@ module MxfTools
     return [ 0, 0, 0 ] unless status.success? && match
 
     match.captures.map { |e| e.to_i }
-  end
-
-  def asdcplib_version_supported?
-    major = asdcplib_version.first
-    case major
-    when 1
-      true
-    else
-      false
-    end
   end
 
   def mxf_inspect( filename )
@@ -533,149 +516,6 @@ class ::Numeric
 end
 
 
-# Glyph availability
-module ::TTFunk
-  class File
-    def provides_glyphs_for?( unicode_string )
-      unicode_string.unpack("U*").all? { |c| cmap.unicode.first[c] > 0 }
-    end
-  end
-end
-
-
-# Signature counters
-@signed_cpls_count = 0
-@signed_cpls_verified_count = 0
-@signed_pkls_count = 0
-@signed_pkls_verified_count = 0
-
-# Plaintext/Encrypted compositions counter
-@encrypted_compositions = 0
-
-
-# lib/tools.rb
-# date and time helpers
-def time_to_datetime( time ) # OpenSSL's ruby bindings return Time objects for certificate validity info
-  DateTime.parse( time.to_s )
-end
-
-def datetime_friendly( dt ) # return something in the form of "Tuesday Nov 30 2010 18:56"
-  "#{ DateTime::DAYNAMES[ dt.wday ] } #{ DateTime::ABBR_MONTHNAMES[ dt.month ] } #{ dt.day.to_s } #{ dt.year.to_s } #{ '%02d' % dt.hour.to_s }:#{ '%02d' % dt.min.to_s }"
-end
-def datetime_friendly_mmmddyyyy( dt ) # return something in the form of "Nov 30 2010"
-  "#{ DateTime::ABBR_MONTHNAMES[ dt.month ] } #{ dt.day.to_s } #{ dt.year.to_s }"
-end
-def yyyymmdd( datetime ) # used in KDM filenames. See http://www.kdmnamingconvention.com/
-  datetime.to_s.split( 'T' ).first.gsub( /-/,'' )
-end
-
-def hours_minutes_seconds_verbose( seconds )
-  t = seconds
-  hrs = ( ( t / 3600 ) ).to_i
-  min = ( ( t / 60 ) % 60 ).to_i
-  sec = t % 60
-  return [
-    hrs > 0 ? hrs.to_s + " hour#{ 's' * ( hrs > 1 ? 1 : 0 ) }" : nil ,
-    min > 0 ? min.to_s + " minute#{ 's' * ( min > 1 ? 1 : 0 ) }" : nil ,
-    sec == 1 ? sec.to_i.to_s + ' second' : sec != 0 ? sec.to_s + ' seconds' : nil ,
-    t > 60 ? "(#{ t } seconds)" : nil
-  ].compact.join( ' ' )
-end
-
-def hms_from_seconds( seconds )
-  hours = ( seconds / 3600.0 ).to_i
-  minutes = ( ( seconds / 60.0 ) % 60 ).to_i
-  secs = seconds % 60
-  return [ hours, minutes, secs ].join( ':' )
-end
-
-def seconds_from_hms( timestring ) # hh:mm:ss.fraction
-  a = timestring.split( ':' )
-  hours = a[ 0 ].to_i
-  minutes = a[ 1 ].to_i
-  secs = a[ 2 ].to_f
-  return ( hours * 3600 + minutes * 60 + secs )
-end
-
-def time_string( t )
-  return "--:--:--" if t.nil?
-  t = t.to_i; s = t % 60; m  = ( t / 60 ) % 60; h = t / 3600
-  "%02d:%02d:%02d" % [ h, m, s ]
-end
-
-# Adapted from actionpack-3.2.11/lib/action_view/helpers/date_helper.rb
-def distance_of_time_in_words(from_time, to_time = 0, include_seconds = false, options = {})
-  from_time = from_time.to_time if from_time.respond_to?(:to_time)
-  to_time = to_time.to_time if to_time.respond_to?(:to_time)
-  distance_in_minutes = (((to_time - from_time).abs)/60).round
-  distance_in_seconds = ((to_time - from_time).abs).round
-
-  case distance_in_minutes
-  when 0..1
-    return distance_in_minutes == 0 ?
-      "less than 1 minute" :
-      "#{ amount 'minute', distance_in_minutes }" unless include_seconds
-
-    case distance_in_seconds
-    when 0..59   then "less than 1 minute"
-    else             "1 minute"
-    end
-
-  when 2..44           then "#{ amount 'minute', distance_in_minutes }"
-  when 45..89          then "about 1 hour"
-  when 90..1439        then "about #{ amount 'hour', (distance_in_minutes.to_f / 60.0).round }"
-  when 1440..2519      then "1 day"
-  when 2520..43199     then "#{ amount 'day', (distance_in_minutes.to_f / 1440.0).round }"
-  when 43200..86399    then "about 1 month"
-  when 86400..525599   then "#{ amount 'month', (distance_in_minutes.to_f / 43200.0).round }"
-  else
-    fyear = from_time.year
-    fyear += 1 if from_time.month >= 3
-    tyear = to_time.year
-    tyear -= 1 if to_time.month < 3
-    leap_years = (fyear > tyear) ? 0 : (fyear..tyear).count{|x| Date.leap?(x)}
-    minute_offset_for_leap_year = leap_years * 1440
-    minutes_with_offset         = distance_in_minutes - minute_offset_for_leap_year
-    remainder                   = (minutes_with_offset % 525600)
-    distance_in_years           = (minutes_with_offset / 525600)
-    if remainder < 131400
-      "about #{ amount 'year', distance_in_years }"
-    elsif remainder < 394200
-      "over #{ amount 'year', distance_in_years }"
-    else
-      "almost #{ amount 'year', distance_in_years + 1 }"
-    end
-  end
-end
-
-# misc helpers
-#
-class ::String
-  def black;          "\e[30m#{self}\e[0m" end
-  def red;            "\e[31m#{self}\e[0m" end
-  def green;          "\e[32m#{self}\e[0m" end
-  def brown;          "\e[33m#{self}\e[0m" end
-  def blue;           "\e[34m#{self}\e[0m" end
-  def magenta;        "\e[35m#{self}\e[0m" end
-  def cyan;           "\e[36m#{self}\e[0m" end
-  def gray;           "\e[37m#{self}\e[0m" end
-
-  def bg_black;       "\e[40m#{self}\e[0m" end
-  def bg_red;         "\e[41m#{self}\e[0m" end
-  def bg_green;       "\e[42m#{self}\e[0m" end
-  def bg_brown;       "\e[43m#{self}\e[0m" end
-  def bg_blue;        "\e[44m#{self}\e[0m" end
-  def bg_magenta;     "\e[45m#{self}\e[0m" end
-  def bg_cyan;        "\e[46m#{self}\e[0m" end
-  def bg_gray;        "\e[47m#{self}\e[0m" end
-
-  def bold;           "\e[1m#{self}\e[22m" end
-  def italic;         "\e[3m#{self}\e[23m" end
-  def underline;      "\e[4m#{self}\e[24m" end
-  def blink;          "\e[5m#{self}\e[25m" end # temptingudontknowhow
-  def invert;  "\e[7m#{self}\e[27m" end
-end
-
 # turn items like '100KB' or '1.5 GB' to bytes
 def bytes_from_nice_bytes( nice_bytes )
   parts = nice_bytes.downcase.split( /(kb|mb|gb)/ )
@@ -694,33 +534,6 @@ def bytes_from_nice_bytes( nice_bytes )
   end
 end
 
-
-# plural helper english
-def amount( item, count )
-  if count.is_a? Array or count.is_a? Hash
-    "#{ count.size } #{ item }#{ pl count }"
-  elsif count.integer?
-    "#{ count } #{ item }#{ pl count }"
-  end
-end
-def plural( item, count )
-  "#{ item }#{ pl count }"
-end
-def pl( count )
-  if count.is_a? Array or count.is_a? Hash
-    count.size != 1 ? 's' : ''
-  elsif count.integer?
-    count != 1 ? 's' : ''
-  end
-end
-
-# Thanks to Rein Henrichs
-def truncate( text, num_words = 6, truncate_string = " [...]" )
-  if text.nil? then return end
-  arr = text.split( ' ' )
-  arr.length > num_words ? arr[ 0...num_words ].join( ' ' ) + truncate_string : text
-end
-
 # package path helper
 def package( relative_path )
   File.join( @package_dir, relative_path )
@@ -733,63 +546,18 @@ def print_inspection_messages( inspection )
   inspection[ :info ].map { |e| @logger.info [ 'Info', e ].join( ': ' ) }
 end
 
-
-#
-# lib/timecode-ticks_tc.rb (Julik's timecode -- https://github.com/guerilla-di/timecode + parse_with_ticks)
-# Timecode is a convenience object for calculating SMPTE timecode natively.
-# The promise is that you only have to store two values to know the timecode - the amount
-# of frames and the framerate. An additional perk might be to save the dropframeness,
-# but we avoid that at this point.
-#
-# You can calculate in timecode objects as well as with conventional integers and floats.
-# Timecode is immutable and can be used as a value object. Timecode objects are sortable.
-#
-Timecode = DcpInspect::Timecode
-
-def parse_dcsubtitle_tc_string( tc_string, fps )
-  case tc_string
-  when /\d\d:\d\d:\d\d:\d\d\d/ # hh:mm:ss:ttt
-    Timecode.parse_with_ticks( tc_string, fps )
-  when /\d\d:\d\d:\d\d\.\d\d\d/ # hh:mm:ss.sss
-    Timecode.parse( tc_string, fps )
-  else
-    nil
-  end
-end
-
-
 DC_Signer_Crypto_Compliance = DcpInspect::Crypto::SignerCompliance
 DC_Signature_Verification = DcpInspect::Crypto::SignatureVerification
 
 Eta = DcpInspect::Progress::Eta
 
-def command_exists?( command )
-  ENV[ 'PATH' ].split( File::PATH_SEPARATOR ).any? { |d| File.exist? File.join( d, command ) }
-end
-
 def detect_terminal_size
-  if command_exists?( 'tput' )
-    { :columns => `tput cols`.to_i, :lines => `tput lines`.to_i }
-  else
-    nil
-  end
-end
+  return nil unless IO.console
 
-def with_etabar( args, options, etabar_title, etabar_pbar_width, etabar_looks_like, logger, &block )
-  eta = Eta.new( etabar_title, etabar_pbar_width, etabar_looks_like, detect_terminal_size, options, logger )
-  chunks_per_percent = args.size / 100 + 1
-  index = 0
-  result = Array.new
-  ( 0 .. 100 ).each do |percentage|
-    chunks_per_percent.times do
-      break if index == args.size
-      result << yield( args[ index ] )
-      index += 1
-    end
-    eta.update_terminal percentage
-  end
-  eta.preserve_terminal_title_with_message "Done"
-  return result.reject { |e| e.nil? }
+  lines, columns = IO.console.winsize
+  { :columns => columns, :lines => lines }
+rescue IOError, SystemCallError
+  nil
 end
 
 def digest_with_etabar( digest_algorithm, title, file, pbar_width, looks_like, options, logger )
@@ -945,7 +713,7 @@ def signature_verification_siginfo( siginfo, signature_result, id, file, type )
   end
   if signature_result.crypto && signature_result.crypto.siginfo[ :expired_certs ].any?
     amount_expired = signature_result.crypto.siginfo[ :expired_certs ].size
-    siginfo << "#{ type } #{ id }: Signature: #{ type } has #{ amount_expired } expired #{ plural( 'certificate', amount_expired ) }. This is not an error".bold
+    siginfo << "\e[1m#{ type } #{ id }: Signature: #{ type } has #{ amount_expired } expired #{ plural( 'certificate', amount_expired ) }. This is not an error\e[22m"
   end
   return siginfo
 end
@@ -1002,19 +770,6 @@ rescue SystemCallError, IOError => error
   ["Could not inspect asset Type: #{error.message}"]
 end
 
-def element_text( xml, xpath_query, ns )
-  text = xml.xpath( xpath_query, ns )
-  if text.empty?
-    nil
-  else
-    text
-  end
-end
-
-def uuid_from_urn_scheme( string )
-  string.split( 'urn:uuid:' ).last
-end
-
 # Return signing certificate names for display; identity validation lives in Crypto.
 def signer_info( xml, sig )
   sig_info = Hash.new
@@ -1023,42 +778,6 @@ def signer_info( xml, sig )
     sig_info[ :signer_issuer_name ] = sig.signer_issuer
   end
   return sig_info
-end
-
-
-def font?( file )
-  fh = File.open( file, 'r' )
-  magic = fh.read( 4 ).unpack( 'H*' ).first
-  fh.close
-  case magic
-  when "00010000"
-    MStr::TTF
-  when "4f54544f"
-    MStr::OTF
-  else
-    nil
-  end
-end
-
-
-def confirm_or_create( location )
-  testfile = File.join( location, rand.to_s )
-  if File.exist?( location )
-    begin
-      FileUtils.touch( testfile )
-      File.delete( testfile )
-      return true
-    rescue Exception
-      return false
-    end
-  else
-    begin
-      FileUtils.mkdir_p( location )
-      return true
-    rescue Exception
-      return false
-    end
-  end
 end
 
 
@@ -2573,31 +2292,6 @@ include DcpInspect::Inspection::Runtime::MediaInspection
 include DcpInspect::Inspection::Runtime::SubtitleInspection
 include DcpInspect::Inspection::Runtime::Orchestrator
 
-def print_internal_error_backtrace( result )
-  @logger.info "#{ result.class }: #{ result.message }"
-  result.backtrace[ 0 .. 4 ].each do |tracer|
-    @logger.info tracer
-  end
-end
-
-
-def dcp_inspect_crashed_get_in_touch
-  @logger.info ''
-  @logger.info "Sorry, #{ AppName } #{ AppVersion } crashed"
-  @logger.info "Please get in touch to help fix it"
-  @logger.info "See https://github.com/wolfgangw/backports/issues"
-  @logger.info "Your feedback is much appreciated. Thanks in advance"
-  @logger.info ''
-end
-
-
-def graceful_shutdown( options, args, crash = false )
-  write_logfiles( options, args )
-  if crash
-    dcp_inspect_crashed_get_in_touch
-  end
-end
-
 def write_model_dump( options, inspection )
   return unless options.dump_model
   return unless inspection && inspection[ :inspection_run ]
@@ -2641,17 +2335,6 @@ end
 
 def tfs_dashboard
   defined?( @tfs_dashboard ) && @tfs_dashboard ? @tfs_dashboard : nil
-end
-
-
-def finish_tfs_dashboard( exit_code, wait = false )
-  dashboard = tfs_dashboard
-  return unless dashboard && dashboard.active
-
-  dashboard.finish( exit_code )
-  dashboard.wait_for_quit if wait
-  dashboard.stop
-  @tfs_dashboard = nil
 end
 
 
