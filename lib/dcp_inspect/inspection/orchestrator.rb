@@ -123,8 +123,7 @@ module DcpInspect
             asset_roots: {},
             unresolved_maps: [],
             pkls: [],
-            pkls_missing: [],
-            ams: []
+            pkls_missing: []
           }
 
           am_files.each_with_index do |am_file, index|
@@ -160,7 +159,6 @@ module DcpInspect
           am_id = MetadataChecks.document_id(xml)
 
           unless am_id.empty?
-            state[:ams] << am_id
             assetmap_model = inspection_run.assetmap(
               am_id,
               path: am_file,
@@ -195,7 +193,6 @@ module DcpInspect
             am_errors ||= findings.errors_since?(error_mark)
             check_outsider_files(am_id, am_file, am_base, mapping, findings, assetmap_model)
           else
-            state[:ams] << nil
             findings.error("Assetmap '#{am_file}' has no Id")
             am_errors = true
           end
@@ -421,7 +418,6 @@ module DcpInspect
           pkl_file = package(dictionary[pkl_id])
           pkl_model = inspection_run.packing_list(
             pkl_id,
-            assetmap_id: am_state[:ams][index],
             path: dictionary[pkl_id],
             absolute_path: pkl_file,
             present: File.exist?(pkl_file)

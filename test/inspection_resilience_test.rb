@@ -88,6 +88,30 @@ class InspectionResilienceTest < Minitest::Test
     end
   end
 
+  def test_shared_asset_dictionary_preserves_the_declaring_assetmap
+    with_inspection_fixture do
+      write_package(assets: [[3, "CPL.xml", "text/xml;asdcpKind=CPL"],
+        [5, "sound.mxf", "application/x-smpte-mxf;asdcpKind=Sound"]])
+      root = @directory
+      @directory = File.join(root, "picture-package")
+      Dir.mkdir(@directory)
+      File.rename(File.join(root, "picture.mxf"), File.join(@directory, "picture.mxf"))
+      write_package(assets: [[4, "picture.mxf", "application/x-smpte-mxf;asdcpKind=Picture"]])
+      replace_in("ASSETMAP", fixture_uuid(1), fixture_uuid(6))
+      %w[ASSETMAP PKL.xml].each { |file| replace_in(file, fixture_uuid(2), fixture_uuid(7)) }
+      @directory = root
+
+      run = inspect_fixture("--as-asset-store")[:inspection_run]
+      assert_equal :complete, run.compositions.fetch(fixture_uuid(3)).completeness_status
+      [[1, 2], [6, 7]].each do |am_id, pkl_id|
+        am = run.assetmaps.fetch(fixture_uuid(am_id))
+        pkl = run.packing_lists.fetch(fixture_uuid(pkl_id))
+        assert_same am, pkl.assetmap
+        assert_equal [pkl], am.packing_lists
+      end
+    end
+  end
+
   def test_missing_namespaces_are_reported
     {"ASSETMAP" => V::Interop_am, "PKL.xml" => V::Interop_pkl, "CPL.xml" => V::Interop_cpl}.each do |file, ns|
       with_inspection_fixture do
