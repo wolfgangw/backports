@@ -250,6 +250,12 @@ module DcpInspect
             @logger.debug "#{listed_id}: #{mapped_path}#{present ? '' : ' (file missing) ❌'}"
 
             if present
+              if File.zero?(asset_file)
+                message = "AM #{am_id}: Empty asset file (0 bytes) ❌: #{listed_id}: #{mapped_path}"
+                findings.error(message, subject: asset_model)
+                inspection_run.add_check(asset_model, :size, :error, message)
+                failed = true
+              end
               asset_id = get_asset_uuid(asset_file)
               if asset_id
                 unless asset_id.downcase =~ MStr::Uuid_re

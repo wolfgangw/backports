@@ -37,13 +37,19 @@ class MetadataIdentityTest < Minitest::Test
     end
   end
 
-  def test_empty_asset_file_does_not_crash_type_inspection
+  def test_empty_asset_fails_even_with_matching_size_and_hash_or_skipped_hashes
     with_inspection_fixture do
       File.binwrite(File.join(@directory, "empty.mxf"), "")
       write_package(assets: [[6, "empty.mxf", "application/x-smpte-mxf;asdcpKind=Sound"]])
-      result = inspect_fixture
-      refute result[:errors].any? { |error| error.include?("Could not inspect asset Type") }
-      assert_equal 0, result[:inspection_run].assets[fixture_uuid(6)].size_actual
+      [true, false].each do |hashes|
+        result = inspect_fixture(hashes: hashes)
+        refute result[:errors].any? { |error| error.include?("Could not inspect asset Type") }
+        assert_equal 1, result[:errors].grep(/Empty asset file/).size
+        asset = result[:inspection_run].assets.fetch(fixture_uuid(6))
+        assert_equal 0, asset.size_actual
+        assert_equal :error, asset.checks.find { |check| check.kind == :size }.status
+        assert_equal(hashes ? "OK" : "skipped", asset.hash_status)
+      end
     end
   end
 
