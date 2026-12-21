@@ -125,6 +125,19 @@ class InspectionResilienceTest < Minitest::Test
     assert_includes findings.errors.first, "bad schema"
   end
 
+  def test_elapsed_time_uses_seconds
+    Dir.mktmpdir do |directory|
+      now = Time.now
+      options = DcpInspect::Configuration.quick(verbosity: ["quiet"])
+      with_tool_method(:asdcplib_version, -> { [2, 13, 2] }) do
+        runtime = Runtime.new(options: options, stdout: StringIO.new, started_at: now - 65)
+        runtime.define_singleton_method(:elapsed_time) { super(now) }
+        result = runtime.call(directory)
+        assert_includes result[:info].grep(/asdcplib/).first, "(00:01:05)"
+      end
+    end
+  end
+
   def test_missing_namespaces_are_reported
     {"ASSETMAP" => V::Interop_am, "PKL.xml" => V::Interop_pkl, "CPL.xml" => V::Interop_cpl}.each do |file, ns|
       with_inspection_fixture do

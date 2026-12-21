@@ -899,9 +899,12 @@ module DcpInspect
           summary
         end
 
+        def elapsed_time(finished_at = Time.now)
+          time_string([(finished_at - @started_at).round, 0].max)
+        end
+
         def build_final_summary(arg, am_files, am_rejects, pkls, cpls, pkl_state, composition_summaries, options, findings)
           info = findings.info
-          execution_time = Timing.format_units([(Time.now - @started_at).round, 0].max, 60)
           actual = pkl_state[:packages_size_actual]
           listed = pkl_state[:packages_size_listed]
           total_size = actual == listed ? actual.to_k : "#{actual.to_k} (Listed total: #{listed.to_k})"
@@ -919,7 +922,7 @@ module DcpInspect
             reference = composition_summary.dig(:sound, :iab_reference)
             info << reference[:text] if reference
           end
-          info << "#{AppName} #{AppVersion} (asdcplib #{@asdcplib_version}, #{RubyVersionPlatform}) on #{datetime_friendly(@run_datetime)} (#{execution_time})"
+          info << "#{AppName} #{AppVersion} (asdcplib #{@asdcplib_version}, #{RubyVersionPlatform}) on #{datetime_friendly(@run_datetime)} (#{elapsed_time})"
           info << "Inspected #{Pathname(arg).realpath}"
           info << "Found #{amount('Package', pkls)} with total size #{total_size}"
           info << 'Hash checks skipped' if !options.check_hashes && pkls.any?
