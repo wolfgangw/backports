@@ -24,6 +24,14 @@ module DcpInspect
         format("%02d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60)
       end
 
+      def format_duration_short(seconds)
+        total = [seconds.to_f.round, 0].max
+        hours = total / 3600
+        minutes = (total % 3600) / 60
+        secs = total % 60
+        hours.positive? ? format("%d:%02d:%02d", hours, minutes, secs) : format("%02d:%02d", minutes, secs)
+      end
+
       def distance_of_time_in_words(from_time, to_time = 0, include_seconds = false, _options = {})
         from_time = from_time.to_time if from_time.respond_to?(:to_time)
         to_time = to_time.to_time if to_time.respond_to?(:to_time)

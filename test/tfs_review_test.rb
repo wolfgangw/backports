@@ -291,4 +291,31 @@ class TFSReviewTest < Minitest::Test
     @ui.send(:handle_keypress, ' ')
     refute_equal before, @ui.build_frame
   end
+
+  def test_structured_progress_and_findings_subject_attachment
+    @picture.asset.hash_status = 'checking'
+    @run.event(:asset, @picture.asset, hash_status: 'checking')
+    @ui.report_hash_progress(percent: 42, eta: '00:00:05', elapsed: '00:00:03')
+    frame = @ui.build_frame([24, 80]).join
+    assert_includes frame, '42%'
+    assert_includes frame, 'eta 00:00:05'
+
+    @picture.asset.hash_status = 'OK'
+    @run.add_check(@picture.asset, :hash, :ok)
+    @ui.during('Reel loudness', @sound) do
+      @ui.report_audio_progress(label: 'CPL cpl-id R1 MainSound', percent: 75, current: 15, total: 20)
+      audio_frame = @ui.build_frame([24, 80]).join
+      assert_includes audio_frame, '75%'
+      assert_includes audio_frame, '00:15/00:20'
+    end
+
+    require 'dcp_inspect/inspection/findings'
+    findings = DcpInspect::Inspection::Findings.new
+    findings.error('Subject-bound error with no UUID in text', subject: @sound.asset)
+    @ui.track_findings(findings)
+    @ui.instance_variable_set(:@focused_panel_index, 2)
+    @ui.instance_variable_set(:@findings_subject, @sound)
+    related = @ui.send(:findings_lines).take_while { |line| line != 'Other findings' }.join
+    assert_includes related, 'Subject-bound error with no UUID in text'
+  end
 end

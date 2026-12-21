@@ -39,14 +39,15 @@ module DcpInspect
 
 
       def dcp_inspect( options, arg )
-        errors = Array.new
-        hints = Array.new
-        siginfo = Array.new
-        info = Array.new
+        findings = Findings.new
+        errors = findings.errors
+        hints = findings.hints
+        siginfo = findings.siginfo
+        info = findings.info
         composition_summaries = Array.new
         inspection_run = InspectionRun.new( arg )
         if ( dashboard = tfs_dashboard )
-          dashboard.track_findings( :errors => errors, :hints => hints, :siginfo => siginfo )
+          dashboard.track_findings(findings)
           dashboard.attach_run( inspection_run, arg )
         end
 
@@ -83,18 +84,14 @@ module DcpInspect
               am_id = get_asset_uuid( am_file )
               assetmap_model = inspection_run.assetmap( am_id || am_file, :path => am_file, :absolute_path => am_file, :present => true )
               if options.schema_validate
-                begin
-                  valid, errors, error_status = schema_validation( errors, true, xml, am_file, am_id, 'AM' )
-                  assetmap_model.schema_status = valid ? 'OK' : 'Errors'
-                  inspection_run.add_check( assetmap_model, :schema, valid ? :ok : :error, "AM candidate #{ am_id.nil? ? am_id.inspect : am_id }" )
-                  @logger.debug "AM candidate #{ am_id.nil? ? am_id.inspect : am_id }: Schema check: #{ valid ? 'OK ✅' : "Errors ❌ (See #{ error_output })" }: #{ am_file }"
-                rescue Exception => e
-                  errors << "AM #{ am_id.nil? ? am_id.inspect : am_id }: Exception in Schema check ❌: #{ e.message }"
-                  error_status = true
-                  assetmap_model.schema_status = 'Errors'
-                  inspection_run.add_check( assetmap_model, :schema, :error, errors.last )
-                  @logger.debug errors.last
-                end
+                _valid, schema_line = validate_document_schema(
+                  findings, xml, am_file, am_id, 'AM',
+                  model: assetmap_model,
+                  inspection_run: inspection_run,
+                  check_label: "AM candidate #{am_id.nil? ? am_id.inspect : am_id}",
+                  report_suffix: ": #{am_file}"
+                )
+                @logger.debug schema_line
               end
 
             else
@@ -156,7 +153,7 @@ module DcpInspect
               am_errors = true
             end
 
-            am_errors = true if record_xml_constraints(xml, :assetmap, "AM #{am_id}", errors, hints, inspection_run, assetmap_model)
+            am_errors = true if record_xml_constraints(findings, xml, :assetmap, "AM #{am_id}", inspection_run, assetmap_model)
 
             #
             # Good to go minus possible namespace issue
@@ -409,46 +406,20 @@ module DcpInspect
               pkl_namespace = xml.root.namespace&.href
 
               if options.schema_validate
-                begin
-                  valid, errors, pkl_errors = schema_validation( errors, pkl_errors, xml, pkl_file, pkl_id, 'PKL' )
-                  pkl_model.schema_status = valid ? 'OK' : 'Errors'
-                  inspection_run.add_check( pkl_model, :schema, valid ? :ok : :error, "PKL #{ pkl_id }" )
-                  @logger.debug "PKL #{ pkl_id }: Schema check: #{ valid ? 'OK ✅' : "Errors ❌ (See #{ error_output })" }"
-                rescue Exception => e
-                  errors << "PKL #{ pkl_id }: Exception in Schema check ❌: #{ e.message }"
-                  pkl_errors = true
-                  pkl_model.schema_status = 'Errors'
-                  inspection_run.add_check( pkl_model, :schema, :error, errors.last )
-                  @logger.debug errors.last
-                end
+                valid, schema_line = validate_document_schema(findings, xml, pkl_file, pkl_id, 'PKL', model: pkl_model, inspection_run: inspection_run)
+                pkl_errors ||= !valid
+                @logger.debug schema_line
               end
 
-              pkl_errors = true if record_xml_constraints(xml, pkl_namespace == MStr::Smpte_pkl ? :smpte : :interop, "PKL #{pkl_id}", errors, hints, inspection_run, pkl_model)
+              pkl_errors = true if record_xml_constraints(findings, xml, pkl_namespace == MStr::Smpte_pkl ? :smpte : :interop, "PKL #{pkl_id}", inspection_run, pkl_model)
 
-              if @c14n_available
-                signature_result = check_signature( xml )
-                if signature_result.check_status == :ok
-                  @signed_pkls_verified_count += 1
-                end
-                unless signature_result.signature_node.empty?
-                  errors, pkl_errors = signature_verification_errors( errors, pkl_errors, signature_result, pkl_id, pkl_file, 'PKL' )
-                  hints = signature_verification_hints( hints, signature_result, pkl_id, pkl_file, 'PKL' )
-                  siginfo = signature_verification_siginfo( siginfo, signature_result, pkl_id, pkl_file, 'PKL' )
-                end
-                pkl_model.signature_status = signature_result.messages.last
-                inspection_run.add_check( pkl_model, :signature, signature_result.check_status, signature_result.messages.last, signature_result.verification_details )
-                @logger.debug "PKL #{ pkl_id }: #{ signature_result.messages.last }"
-                if signature_result and ! signature_result.signature_node.empty?
-                  @signed_pkls_count += 1
-                  sig_info = signer_info( xml, signature_result )
-                  short_report = build_signer_issuer_short_report( xml, signature_result, sig_info, 'PKL' )
-                  unless short_report.empty?
-                    @logger.debug short_report[ 0 ]
-                    @logger.debug short_report[ 1 ]
-                  end
-                end
-              else
-                signature_result = nil
+              sig_report = []
+              signature_result, sig_failed = verify_document_signature(findings, xml, pkl_id, 'PKL', model: pkl_model, inspection_run: inspection_run, report_lines: sig_report)
+              pkl_errors ||= sig_failed
+              sig_report.each { |line| @logger.debug line }
+              if signature_result
+                @signed_pkls_verified_count += 1 if signature_result.check_status == :ok
+                @signed_pkls_count += 1 unless signature_result.signature_node.empty?
               end
 
               # FIXME
@@ -840,7 +811,7 @@ module DcpInspect
                   cpl_context[ :report_context ] = options.as_asset_store ? 'Asset-store context' : "PKL context: #{ context[ :pkl_id ] }"
                   cpl_context[ :summary_context ] = options.as_asset_store ? 'asset-store' : "PKL #{ context[ :pkl_id ].split( '-' ).first }"
                 end
-                _composition_summary, report, errors, hints, siginfo, info = cpl_inspect_xml( xml, dictionary, audio_stats, @package_dir, composition_summaries, errors, hints, siginfo, info, options, inspection_run, cpl_context )
+                _composition_summary, report = cpl_inspect_xml( xml, dictionary, audio_stats, @package_dir, composition_summaries, findings, options, inspection_run, cpl_context )
               else
                 errors << "PKL listed CPL is not XML ❌: #{ cpl_file }: #{ cpl_id }"
               end

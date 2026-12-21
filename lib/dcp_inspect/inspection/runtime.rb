@@ -1,4 +1,5 @@
 # encoding: utf-8
+require_relative "findings"
 require_relative "orchestrator"
 require_relative "metadata_checks"
 require_relative "timing"
@@ -462,17 +463,9 @@ def parse_ffmpeg_audio_analysis( stderr )
   stats
 end
 
-def audio_progress_duration_label( seconds )
-  total = [ seconds.to_f.round, 0 ].max
-  hours = total / 3600
-  minutes = ( total % 3600 ) / 60
-  secs = total % 60
-  hours > 0 ? format( '%d:%02d:%02d', hours, minutes, secs ) : format( '%02d:%02d', minutes, secs )
-end
-
 def audio_progress_line( label, percent, current_seconds, total_seconds )
-  current = audio_progress_duration_label( current_seconds )
-  total = audio_progress_duration_label( total_seconds )
+  current = format_duration_short(current_seconds)
+  total = format_duration_short(total_seconds)
   "#{ label }: Audio analysis: #{ percent }% #{ current }/#{ total }"
 end
 
@@ -562,10 +555,19 @@ end
 def digest_with_etabar( digest_algorithm, title, file, pbar_width, looks_like, options, logger )
   size = File.size file
   chunksize = 1_048_576
+  structured_tfs = tfs_dashboard && logger.equal?(@logger)
 
   dgst = OpenSSL::Digest.new( digest_algorithm )
-  eta = Eta.new( title, pbar_width, looks_like, detect_terminal_size, options, logger )
-  eta.update_terminal( 0 )
+  eta = Eta.new( title, pbar_width, looks_like, structured_tfs ? nil : detect_terminal_size, options, logger )
+  report_progress = lambda do |percentage|
+    if structured_tfs
+      eta.update(percentage)
+      tfs_dashboard.report_hash_progress(percent: percentage, eta: time_string(eta.eta), elapsed: time_string(eta.elapsed))
+    else
+      eta.update_terminal(percentage)
+    end
+  end
+  report_progress.call(0)
 
   bytes_read = 0
   last_percentage = 0
@@ -578,11 +580,11 @@ def digest_with_etabar( digest_algorithm, title, file, pbar_width, looks_like, o
 
       # Report the observed progress once, rather than replaying every integer
       # percentage crossed by this read (100 redraws for a small asset).
-      eta.update_terminal( percentage )
+      report_progress.call(percentage)
       last_percentage = percentage
     end
   end
-  eta.update_terminal( 100 ) if last_percentage < 100
+  report_progress.call(100) if last_percentage < 100
 
   return dgst.digest, eta
 end
@@ -642,79 +644,92 @@ def schema_validate_xml( xml, file )
   end
 end
 
-def schema_validation( errors, error_status, xml, source_file, id, type_indicator )
-  valid, validation_errors = schema_validate_xml( xml, source_file )
-  if valid == false
-    validation_errors.each do |e|
-      errors << "#{ type_indicator } #{ id }: #{ e }"
-      error_status = true
-    end
+def validate_document_schema(findings, xml, source_file, id, type_indicator, model:, inspection_run:, check_label: nil, report_suffix: nil)
+  label = check_label || "#{type_indicator} #{id}"
+  valid, validation_errors = schema_validate_xml(xml, source_file)
+  validation_errors.each { |error| findings.error("#{type_indicator} #{id}: #{error}", subject: model) }
+  if model
+    model.schema_status = valid ? 'OK' : 'Errors'
+    inspection_run&.add_check(model, :schema, valid ? :ok : :error, label)
   end
-  return valid, errors, error_status
+  report_line = "#{label}: Schema check: #{valid ? 'OK ✅' : "Errors ❌ (See #{error_output})"}#{report_suffix}"
+  [valid, report_line]
+rescue Exception => e
+  message = "#{type_indicator} #{id.nil? ? id.inspect : id}: Exception in Schema check ❌: #{e.message}"
+  findings.error(message, subject: model)
+  if model
+    model.schema_status = 'Errors'
+    inspection_run&.add_check(model, :schema, :error, message)
+  end
+  [false, message]
 end
 
 # Encoding, XML declaration, DOCTYPE, CDATA and prefixes are not seen by
 # schema validation. Returns true if any finding is an error
-def record_xml_constraints(xml, profile, prefix, errors, hints, inspection_run, model)
-  findings = XmlConstraints.findings(xml.source_bytes, xml, profile)
-  findings.each do |severity, message|
-    (severity == :error ? errors : hints) << "#{prefix}: #{message}"
+def record_xml_constraints(findings, xml, profile, prefix, inspection_run, model)
+  constraint_findings = XmlConstraints.findings(xml.source_bytes, xml, profile)
+  constraint_findings.each do |severity, message|
+    findings.add(severity, "#{prefix}: #{message}", subject: model)
     inspection_run.add_check(model, :xml_constraints, severity, "#{prefix}: #{message}") if model
   end
-  findings.any? { |severity, _message| severity == :error }
+  constraint_findings.any? { |severity, _message| severity == :error }
 end
 
 def check_signature( xml )
   DC_Signature_Verification.new(xml, desired_role: %w[CompositionPlaylist PackingList].include?(xml.root.name) ? 'CS' : nil)
 end
 
-def signature_verification_errors( errors, error_status, signature_result, id, file, type_indicator )
+def record_signature_findings(findings, signature_result, id, type_indicator, subject: nil)
+  failed = false
   signature_result.identity_errors.each do |message|
-    errors << "#{type_indicator} #{id}: #{message}"
-    error_status = true
+    findings.error("#{type_indicator} #{id}: #{message}", subject: subject)
+    failed = true
   end
-  if signature_result.crypto && signature_result.crypto.errors[ :context ].values.flatten.any?
-    signature_result.crypto.errors[ :context ].each do |sigerr|
-      next if sigerr[1].empty?
-      sigerr[1].each do |err|
-        errors << "#{ type_indicator } #{ id }: Certificate validation ❌: #{ err }"
+  if (crypto = signature_result.crypto)
+    crypto.errors[:context].each_value do |errs|
+      errs.each do |err|
+        findings.error("#{type_indicator} #{id}: Certificate validation ❌: #{err}", subject: subject)
+        failed = true
       end
     end
-    error_status = true
+    crypto.hints[:context].each_value do |hint_list|
+      hint_list.each { |hint| findings.hint("#{type_indicator} #{id}: Signature: #{hint}", subject: subject) }
+    end
+    crypto.siginfo[:context].each_value do |info_list|
+      info_list.each { |infoblob| findings.add_siginfo("#{type_indicator} #{id}: Signature: #{infoblob}", subject: subject) }
+    end
+    if crypto.siginfo[:expired_certs].any?
+      amount_expired = crypto.siginfo[:expired_certs].size
+      findings.add_siginfo(
+        "\e[1m#{type_indicator} #{id}: Signature: #{type_indicator} has #{amount_expired} expired #{plural('certificate', amount_expired)}. This is not an error\e[22m",
+        subject: subject
+      )
+    end
   end
-  if ! signature_result.verified?
-    errors << "#{ type_indicator } #{ id }: Signature verification failure ❌:\n\t#{ signature_result.messages.join( "\n\t" ) }"
-    error_status = true
+  unless signature_result.verified?
+    findings.error("#{type_indicator} #{id}: Signature verification failure ❌:\n\t#{signature_result.messages.join("\n\t")}", subject: subject)
+    failed = true
   end
-  return errors, error_status
+  failed
 end
 
-def signature_verification_hints( hints, signature_result, id, file, type_indicator )
-  if signature_result.crypto && signature_result.crypto.hints[ :context ].values.flatten.any?
-    signature_result.crypto.hints[ :context ].each do |sighint|
-      next if sighint[1].empty?
-      sighint[1].each do |hint|
-        hints << "#{ type_indicator } #{ id }: Signature: #{ hint }"
-      end
-    end
-  end
-  return hints
-end
+def verify_document_signature(findings, xml, id, type_indicator, model:, inspection_run:, report_lines:)
+  return [nil, false] unless @c14n_available
 
-def signature_verification_siginfo( siginfo, signature_result, id, file, type )
-  if signature_result.crypto && signature_result.crypto.siginfo[ :context ].values.flatten.any?
-    signature_result.crypto.siginfo[ :context ].each do |info|
-      next if info[1].empty?
-      info[1].each do |infoblob|
-        siginfo << "#{ type } #{ id }: Signature: #{ infoblob }"
-      end
-    end
+  signature_result = check_signature(xml)
+  failed = false
+  unless signature_result.signature_node.empty?
+    failed = record_signature_findings(findings, signature_result, id, type_indicator, subject: model)
   end
-  if signature_result.crypto && signature_result.crypto.siginfo[ :expired_certs ].any?
-    amount_expired = signature_result.crypto.siginfo[ :expired_certs ].size
-    siginfo << "\e[1m#{ type } #{ id }: Signature: #{ type } has #{ amount_expired } expired #{ plural( 'certificate', amount_expired ) }. This is not an error\e[22m"
+  if model
+    model.signature_status = signature_result.messages.last
+    inspection_run&.add_check(model, :signature, signature_result.check_status, signature_result.messages.last, signature_result.verification_details)
   end
-  return siginfo
+  report_lines << "#{type_indicator} #{id}: #{signature_result.messages.last}"
+  unless signature_result.signature_node.empty?
+    report_lines.concat(build_signer_issuer_short_report(signature_result, type_indicator))
+  end
+  [signature_result, failed]
 end
 
 # FIXME
@@ -768,17 +783,6 @@ def inspect_pkl_asset_type(file, declared, namespace)
 rescue SystemCallError, IOError => error
   ["Could not inspect asset Type: #{error.message}"]
 end
-
-# Return signing certificate names for display; identity validation lives in Crypto.
-def signer_info( xml, sig )
-  sig_info = Hash.new
-  if ! sig.signature_node.empty?
-    sig_info[ :signer_name ] = sig.signer_name
-    sig_info[ :signer_issuer_name ] = sig.signer_issuer
-  end
-  return sig_info
-end
-
 
 # And the error goes to ...
 def error_output
@@ -926,27 +930,27 @@ def preview_cpl_model( inspection_run, xml, dict, pkl_id = nil )
 end
 
 
-# FIXME ad-hoc 02.01.2024
-def build_signer_issuer_short_report( xml, signature_result, sig_info, type_moniker )
-  report = Array.new
-  if signature_result.crypto && signature_result.crypto.context.size >= 2
-    signer_not_before_dt = time_to_datetime( signature_result.crypto.context[0].not_before )
-    signer_not_after_dt = time_to_datetime( signature_result.crypto.context[0].not_after )
-    issuer_not_before_dt = time_to_datetime( signature_result.crypto.context[1].not_before )
-    issuer_not_after_dt = time_to_datetime( signature_result.crypto.context[1].not_after )
-    report << "#{ type_moniker } Signer:        (#{ datetime_friendly_mmmddyyyy signer_not_before_dt }-#{ datetime_friendly_mmmddyyyy signer_not_after_dt }) #{ sig_info[ :signer_name ] }" if sig_info[ :signer_name ]
-    report << "#{ type_moniker } Signer Issuer: (#{ datetime_friendly_mmmddyyyy issuer_not_before_dt }-#{ datetime_friendly_mmmddyyyy issuer_not_after_dt }) #{ sig_info[ :signer_issuer_name ] }" if sig_info[ :signer_issuer_name ]
-  else # should not happen
-    report = []
-  end
-  return report
+def build_signer_issuer_short_report(signature_result, type_moniker)
+  return [] unless signature_result.crypto && signature_result.crypto.context.size >= 2
+
+  signer_not_before_dt = time_to_datetime(signature_result.crypto.context[0].not_before)
+  signer_not_after_dt = time_to_datetime(signature_result.crypto.context[0].not_after)
+  issuer_not_before_dt = time_to_datetime(signature_result.crypto.context[1].not_before)
+  issuer_not_after_dt = time_to_datetime(signature_result.crypto.context[1].not_after)
+  report = []
+  report << "#{type_moniker} Signer:        (#{datetime_friendly_mmmddyyyy signer_not_before_dt}-#{datetime_friendly_mmmddyyyy signer_not_after_dt}) #{signature_result.signer_name}" if signature_result.signer_name
+  report << "#{type_moniker} Signer Issuer: (#{datetime_friendly_mmmddyyyy issuer_not_before_dt}-#{datetime_friendly_mmmddyyyy issuer_not_after_dt}) #{signature_result.signer_issuer}" if signature_result.signer_issuer
+  report
 end
 
 
 # lib/cpl.rb
-def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries, errors, hints, siginfo, info, options, inspection_run = nil, context = {} )
+def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries, findings, options, inspection_run = nil, context = {} )
+  errors = findings.errors
+  hints = findings.hints
+  info = findings.info
   cpl_errors = false
-  initial_error_count = errors.size
+  initial_error_count = findings.error_count
   report = Array.new
   reels_report = Array.new
   cpl_referenced_assets = Array.new
@@ -991,69 +995,25 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
 
   # Check schema
   if options.schema_validate
-    begin
-      valid, errors, cpl_errors = schema_validation( errors, cpl_errors, xml, cpl_file, cpl_id, 'CPL' )
-      if cpl_model
-        cpl_model.schema_status = valid ? 'OK' : 'Errors'
-        inspection_run.add_check( cpl_model, :schema, valid ? :ok : :error, "CPL #{ cpl_id }" )
-      end
-      report << "CPL #{ cpl_id }: Schema check: #{ valid ? 'OK ✅' : "Errors ❌ (See #{ error_output })" }"
-    rescue Exception => e
-      errors << "CPL #{ cpl_id }: Exception in Schema check ❌: #{ e.message }"
-      cpl_errors = true
-      if cpl_model
-        cpl_model.schema_status = 'Errors'
-        inspection_run.add_check( cpl_model, :schema, :error, errors.last )
-      end
-      report << errors.last
-    end
+    valid, schema_line = validate_document_schema(findings, xml, cpl_file, cpl_id, 'CPL', model: cpl_model, inspection_run: inspection_run)
+    cpl_errors ||= !valid
+    report << schema_line
   end
 
   # Check XML constraints
-  cpl_errors = true if record_xml_constraints(xml, cpl_ns == MStr::Smpte_cpl ? :smpte : :interop, "CPL #{cpl_id}", errors, hints, inspection_run, cpl_model)
+  cpl_errors = true if record_xml_constraints(findings, xml, cpl_ns == MStr::Smpte_cpl ? :smpte : :interop, "CPL #{cpl_id}", inspection_run, cpl_model)
 
   # Check signature
-  if @c14n_available
-    signature_result = check_signature( xml )
-    if signature_result.check_status == :ok
-      if accounting[ :verified_cpl_ids ]
-        unless accounting[ :verified_cpl_ids ][ cpl_id ]
-          @signed_cpls_verified_count += 1
-          accounting[ :verified_cpl_ids ][ cpl_id ] = true
-        end
-      else
-        @signed_cpls_verified_count += 1
-      end
+  signature_result, sig_failed = verify_document_signature(findings, xml, cpl_id, 'CPL', model: cpl_model, inspection_run: inspection_run, report_lines: report)
+  cpl_errors ||= sig_failed
+  if signature_result
+    if signature_result.check_status == :ok && (!accounting[:verified_cpl_ids] || !accounting[:verified_cpl_ids][cpl_id])
+      @signed_cpls_verified_count += 1
+      accounting[:verified_cpl_ids][cpl_id] = true if accounting[:verified_cpl_ids]
     end
-    unless signature_result.signature_node.empty?
-      errors, cpl_errors = signature_verification_errors( errors, cpl_errors, signature_result, cpl_id, cpl_file, 'CPL' )
-      hints = signature_verification_hints( hints, signature_result, cpl_id, cpl_file, 'CPL' )
-      siginfo = signature_verification_siginfo( siginfo, signature_result, cpl_id, cpl_file, 'CPL' )
-    end
-    if cpl_model
-      cpl_model.signature_status = signature_result.messages.last
-      inspection_run.add_check( cpl_model, :signature, signature_result.check_status, signature_result.messages.last, signature_result.verification_details )
-    end
-    report << "CPL #{ cpl_id }: #{ signature_result.messages.last }"
-  else
-    signature_result = nil
-  end
-
-  if signature_result and ! signature_result.signature_node.empty?
-    if accounting[ :signed_cpl_ids ]
-      unless accounting[ :signed_cpl_ids ][ cpl_id ]
-        @signed_cpls_count += 1
-        accounting[ :signed_cpl_ids ][ cpl_id ] = true
-      end
-    else
+    if !signature_result.signature_node.empty? && (!accounting[:signed_cpl_ids] || !accounting[:signed_cpl_ids][cpl_id])
       @signed_cpls_count += 1
-    end
-    # FIXME why are we doing sig_info instead of just using signature_result.*?
-    sig_info = signer_info( xml, signature_result )
-    short_report = build_signer_issuer_short_report( xml, signature_result, sig_info, 'CPL' )
-    unless short_report.empty?
-      report << short_report[ 0 ]
-      report << short_report[ 1 ]
+      accounting[:signed_cpl_ids][cpl_id] = true if accounting[:signed_cpl_ids]
     end
   end
 
@@ -2282,7 +2242,7 @@ def cpl_inspect_xml( xml, dict, audio_stats, package_dir, composition_summaries,
     end
     inspection_run.add_check( cpl_model, :composition, cpl_errors ? :error : :ok, message )
   end
-  return composition_summary, report, errors, hints, siginfo, info
+  return composition_summary, report
 end # cpl_inspect_xml
 
 

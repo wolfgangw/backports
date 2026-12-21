@@ -71,7 +71,12 @@ module DcpInspect
           text = CompositionAudio.measure(segments, layout) do |written, total|
             percent = written * 100 / total
             if percent != last_percent
-              @logger.cr audio_progress_line(label, percent, seconds * written / total, seconds)
+              current_seconds = seconds * written / total
+              if tfs_dashboard
+                tfs_dashboard.report_audio_progress(label: label, percent: percent, current: current_seconds, total: seconds)
+              else
+                @logger.cr audio_progress_line(label, percent, current_seconds, seconds)
+              end
               last_percent = percent
             end
           end
