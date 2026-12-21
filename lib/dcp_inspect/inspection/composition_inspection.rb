@@ -1532,6 +1532,7 @@ module DcpInspect
             cpl_model&.record_completeness(:complete, report.last)
           end
 
+          state[:cpl_errors] ||= state[:findings].errors_since?(state[:initial_error_count])
           if state[:cpl_errors]
             report << "There were errors ❌. See CPL #{cpl_id} errors #{error_output}"
           end

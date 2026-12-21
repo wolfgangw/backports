@@ -70,6 +70,24 @@ class InspectionResilienceTest < Minitest::Test
     end
   end
 
+  def test_validation_counts_only_this_compositions_errors_and_preserves_completeness
+    with_inspection_fixture do
+      xml = File.read(File.join(@directory, "CPL.xml"))
+      File.write(File.join(@directory, "other.xml"), xml.sub(fixture_uuid(3), fixture_uuid(7)))
+      replace_in("CPL.xml", "Metadata test", "")
+      write_package(assets: [[3, "CPL.xml", "text/xml;asdcpKind=CPL"], [7, "other.xml", "text/xml;asdcpKind=CPL"],
+        [4, "picture.mxf", "application/x-smpte-mxf;asdcpKind=Picture"],
+        [5, "sound.mxf", "application/x-smpte-mxf;asdcpKind=Sound"]])
+      models = inspect_fixture[:inspection_run].compositions
+      bad, good = models.values_at(fixture_uuid(3), fixture_uuid(7))
+      assert_equal :complete, bad.completeness_status
+      check = bad.checks.find { |c| c.kind == :composition }
+      assert_equal :error, check.status
+      assert_includes check.message, "ContentTitleText is empty"
+      assert_equal :ok, good.checks.find { |c| c.kind == :composition }.status
+    end
+  end
+
   def test_missing_namespaces_are_reported
     {"ASSETMAP" => V::Interop_am, "PKL.xml" => V::Interop_pkl, "CPL.xml" => V::Interop_cpl}.each do |file, ns|
       with_inspection_fixture do
