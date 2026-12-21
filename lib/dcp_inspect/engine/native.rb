@@ -10,6 +10,9 @@ module DcpInspect
       end
 
       def call(path, configuration:, stdout: $stdout, stderr: $stderr)
+        Engine.validate_configuration!(configuration)
+        raise ArgumentError, "Fullscreen mode requires the CLI or Subprocess engine" if configuration.tui
+
         runtime = runtime_class.new(options: configuration.dup, stdout: stdout)
         inspection = runtime.call(File.expand_path(path))
         payload = stringify(inspection.merge(inspection_run: inspection[:inspection_run]&.to_h))

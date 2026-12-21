@@ -28,6 +28,21 @@ class ConfigurationTest < Minitest::Test
     assert options.parse(configuration.cli_arguments).follow_symlinks
   end
 
+  def test_engines_reject_cli_only_destinations_even_when_passed_parsed_options
+    options = DcpInspect::CLI::Options.parse(%w[--logfile log --dump-result result.json])
+    [DcpInspect::Engine::Native.new, DcpInspect::Engine::Subprocess.new].each do |engine|
+      error = assert_raises(ArgumentError) { engine.call("/dcp", configuration: options) }
+      assert_includes error.message, "logfile"
+      assert_includes error.message, "dump_result"
+    end
+  end
+
+  def test_fullscreen_is_only_available_through_the_cli
+    config = DcpInspect::Configuration.quick(tui: true)
+    assert_includes config.cli_arguments, "--tfs"
+    assert_raises(ArgumentError) { DcpInspect::Inspector.new(configuration: config).call("/dcp") }
+  end
+
   def test_inspector_accepts_an_in_process_engine_boundary
     received = nil
     engine = Object.new

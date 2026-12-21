@@ -22,7 +22,12 @@ module DcpInspect
       def initialize( prefix, options, io = $stdout )
         @prefix = prefix
         @io = io
-        @full_log = ( options.logfile || options.logfile_autolog || options.logfile_append ? Array.new : nil )
+        if options.respond_to?(:logfile)
+          @logfile = options.logfile
+          @writes_logfile = true if @logfile
+          @writes_autolog = true if options.logfile_autolog
+          @full_log = [] if @logfile || @writes_autolog || options.logfile_append
+        end
 
         @dev, @errors, @hints, @siginfo, @info, @debug, @cr, @cpl = [ false, false, false, false, false, false, false, false ]
         options.verbosity.each do |cutout|
@@ -43,9 +48,6 @@ module DcpInspect
           end
         end
 
-        @writes_logfile = true if options.logfile
-        @writes_autolog = true if options.logfile_autolog
-        @logfile = options.logfile
         @prints_dev, @prints_errors, @prints_hints, @prints_siginfo, @prints_info, @prints_debug, @prints_cr, @prints_cpl = @dev, @errors, @hints, @siginfo, @info, @debug, @cr, @cpl
         @color = Hash.new
         @color[ :dev ] = '32' # green

@@ -4,11 +4,17 @@ require "optparse"
 
 module DcpInspect
   class CLI
-    class Options
-      VERBOSITY_CHOICES = DcpInspect::Configuration::VERBOSITY_CHOICES
+    class Options < DcpInspect::Configuration
+      APPLICATION_SETTINGS = %i[dump_result logfile logfile_append logfile_autolog overwrite_logfile debug].freeze
+      attr_accessor(*APPLICATION_SETTINGS)
+
+      def initialize(**settings)
+        super
+        @overwrite_logfile = @debug = false
+      end
 
       def self.parse(arguments, program_name: File.basename($PROGRAM_NAME))
-        options = DcpInspect::Configuration.new
+        options = new
         build_parser(options, program_name).parse!(arguments)
         options
       rescue OptionParser::ParseError => error
@@ -17,7 +23,7 @@ module DcpInspect
       end
 
       def self.from_configuration(configuration)
-        configuration.dup
+        new(**ATTRIBUTES.to_h { |key| [key, configuration.public_send(key)] })
       end
 
       def self.build_parser(options, program_name)
