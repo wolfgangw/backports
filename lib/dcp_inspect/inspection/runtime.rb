@@ -94,7 +94,7 @@ XSDDir = File.expand_path('../../../xsd', __dir__)
 #
 #
 # Thanks to the Nokogiri team. You're a wicked crew.
-# Thanks to Julik for his Timecode library.
+# Thanks to Julik for the Timecode library used in earlier versions.
 #   https://github.com/guerilla-di/timecode
 # Thanks to Mattias Mattsson for DCSubtitle.v1.mattsson.xsd and
 #   great feedback from Göteborg International Film Festival.

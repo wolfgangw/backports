@@ -19,13 +19,27 @@ requested log destinations are still attempted if one fails. Unusable directory
 paths remain explicit failures, and saving partial logs preserves the original
 interruption/failure status.
 
+The final report shows elapsed inspection time as `HH:MM:SS`. An interrupted
+inspection exits with status 18 after terminal and audio cleanup. Any requested
+logfiles receive the report collected up to that point if they can be written.
+
 ## Metadata validation
+
+Missing document namespaces and missing or empty IDs are validation errors.
+Inspection continues with the remaining usable entries and packages. A CPL
+without a usable identity stays under its listed ID with a failed check.
+Ordinary validation errors produce exit status 1 and still allow `--dump-result`
+to write the report.
+
+An empty mapped asset is an error even if the PKL declares zero bytes and its
+hash matches. This check also runs with `--nh` and `--no-schema`.
 
 Quick inspection (`--nh --na`) still compares any CPL asset hash with its PKL
 declaration and checks PKL types against observed XML, MXF, font, or PNG content.
 Hash comparisons use the containing PKL by default; `--as-asset-store` also
 compares declarations from the combined store. These checks do not replace
-file-content hashing.
+file-content hashing. In asset-store mode packages share asset lookups. Each
+PKL remains linked to its declaring AssetMap in the tree and JSON exports.
 
 Use `--np` (or `--no-png-hash`) to skip hashes for standalone PNG subtitle
 assets while continuing to hash other assets. PNGs are identified by their file
@@ -324,19 +338,24 @@ puts result.inspection_run.fetch("compositions").length
 
 `Configuration.quick` retains schema, signature, relationship, MXF, and
 subtitle inspection while disabling potentially lengthy hashing and audio
-analysis. `Configuration.new` preserves the standalone CLI's full defaults.
+analysis. `Configuration.new` uses the full inspection defaults.
 
-The complete result can also be exported by the CLI with
-`--dump-result result.json`; `--dump-model` remains available for the
-`InspectionRun` graph alone.
+Both Ruby engines return the complete report as `result.payload`. Use
+`File.write("result.json", JSON.pretty_generate(result.payload))` to save it.
+Pass `dump_model: "model.json"` to save just the inspection graph.
+The CLI equivalents are `--dump-result result.json` and `--dump-model model.json`.
+Full-result destinations, logfile options and the interactive debugger belong
+to the CLI. The Ruby configuration rejects those keywords. Fullscreen output
+requires the CLI or the Subprocess engine with `tui: true` and a terminal.
 
 ### Architecture
 
-Requiring `dcp_inspect` loads only namespaced library components; it does not
-evaluate the compatibility runtime or start the CLI. The root executable is
-a thin `DcpInspect::CLI` wrapper. Extracted components currently include CLI options, the inspection model, filesystem discovery, logging/TUI,
-signature verification, timecode, progress reporting, result handling, and the
-public engine boundary.
+Requiring `dcp_inspect` loads the library. The root executable starts
+`DcpInspect::CLI`. The inspection pipeline discovers AssetMaps, checks packing
+lists and then inspects compositions in their package context. The findings
+collector keeps ordered report messages and can associate each finding with
+an item in the inspection tree. XML signature verification uses Ruby OpenSSL.
+FFmpeg receives the selected PCM windows through pipes.
 
 `DcpInspect::Inspector` accepts any engine implementing `call`. The default
 `DcpInspect::Engine::Native` now runs the complete inspection in-process;
@@ -416,7 +435,9 @@ The skipped-check count in Findings covers all check types.
 
 **Compositions** shows the title's OV/VF claim separately from the assets
 available to this inspection. `EXT` means external assets are needed.
-`ERR` takes precedence when a check fails. Expand the CPL to see the
+`ERR` takes precedence when a check fails. A composition can have all its
+assets and still fail validation, for example with an empty `ContentTitleText`.
+Each CPL's validation status reflects its own errors. Expand the CPL to see the
 completeness assessment, duration, markers and programme loudness. Reel
 rows show playback duration and each track's entry point. Reel loudness
 covers the played interval. JPEG 2000 and IAB track checks can cover more
@@ -499,7 +520,7 @@ in backports to keep up-to-date.
 
 # Thank you
 
-Thanks to Julik for his Timecode library (https://github.com/guerilla-di/timecode).
+Thanks to Julik for the [Timecode library](https://github.com/guerilla-di/timecode) used in earlier versions.
 Thanks to all the awesome people who test, provide test materials, discuss and contribute. `dcp_inspect` wouldn't be a thing without you.
 
 Runs on linux, macOS and windows (WSL) boxes.

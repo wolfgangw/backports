@@ -6,7 +6,9 @@ Work on the Ruby DCP inspector: `dcp_inspect`, `lib/dcp_inspect/`, `xsd/`, relat
 - `dcp_inspect`: standalone entry point; `lib/dcp_inspect.rb`: library loader.
 - `application.rb` and `cli/`: CLI lifecycle, options, dependency checks, logs, exports, exit status.
 - `inspector.rb`, `configuration.rb`, `result.rb`, `engine/`: public Ruby API; Native runs in-process, Subprocess runs the CLI.
-- `inspection/runtime.rb` and `inspection/orchestrator.rb`: inspection and composition analysis; `audio_analysis.rb`: subprocess supervision and cleanup.
+- `inspection/runtime.rb` and `inspection/orchestrator.rb` run discovery, package validation and summary reporting. `inspection/composition_inspection.rb` handles CPL and reel checks. `inspection/mxf_tools.rb` wraps asdcplib.
+- `inspection/composition_audio_inspection.rb` selects reel and programme windows. `inspection/composition_audio.rb` supervises FFmpeg and cleans up pipes and child processes.
+- `inspection/findings.rb` collects ordered messages. Associate new findings with the relevant model object when available so the fullscreen UI can prioritize them.
 - `model.rb`: packages, AssetMaps (AM), PackingLists (PKL), CompositionPlaylists (CPL), reels, assets, check events.
 - `ui.rb`: console logging and fullscreen (`--tfs`) interface. `xml/`, `crypto.rb`, and `filesystem_walker.rb`: parsing/schema resolution, signature verification, discovery.
 
@@ -36,8 +38,10 @@ Use `ruby -Ilib` and `require 'dcp_inspect'` for the Ruby API. `--dump-result` e
 # Behavior to preserve
 
 - Discover SMPTE/Interop DCPs recursively; validate AM/PKL/CPL XML, asset availability and hashes, composition consistency, signatures/certificates, and DCSubtitle resources. Record invalid XML and continue inspection where possible.
-- Keep meaningful nonzero exit statuses. Interruptions must restore the terminal, clean up audio subprocesses/FIFOs, and preserve requested partial logs.
-- Asset completeness and validation success are separate. Findings must describe actual failures.
+- Keep meaningful nonzero exit statuses. Interruptions must restore the terminal, close audio pipes, reap audio subprocesses, and preserve requested partial logs.
+- Asset completeness and validation success are separate. Every CPL error must count toward its validation status. Preserve each PKL's declaring AssetMap even when lookup dictionaries are merged.
+- Malformed identifiers and missing namespaces must allow inspection of other entries and packages. Report zero-byte files independently of hash and schema checks.
+- Share inspection defaults through `Configuration`. Keep log destinations, result export and debugger switches on `CLI::Options`. Ruby callers use `Result#payload` for the full result.
 - Fullscreen mode redraws on resize; small terminals expose every panel through Tab. Findings prioritizes the selected tree item's messages and retains all others. During inspection, `q` requires confirmation; after completion it exits directly.
 
 # Schemas and verification
