@@ -37,6 +37,16 @@ class MetadataIdentityTest < Minitest::Test
     end
   end
 
+  def test_empty_asset_file_does_not_crash_type_inspection
+    with_inspection_fixture do
+      File.binwrite(File.join(@directory, "empty.mxf"), "")
+      write_package(assets: [[6, "empty.mxf", "application/x-smpte-mxf;asdcpKind=Sound"]])
+      result = inspect_fixture
+      refute result[:errors].any? { |error| error.include?("Could not inspect asset Type") }
+      assert_equal 0, result[:inspection_run].assets[fixture_uuid(6)].size_actual
+    end
+  end
+
   def test_duplicate_am_and_pkl_ids_are_reported_before_dictionary_overwrite
     with_inspection_fixture do
       write_package(assets: [[4, "picture.mxf", "application/x-smpte-mxf;asdcpKind=Picture"]] * 2)

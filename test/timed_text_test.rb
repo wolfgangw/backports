@@ -59,6 +59,8 @@ class TimedTextTest < Minitest::Test
       assert_equal 720, good.summary[:resources].first[:width]
       File.write(path, 'not a PNG')
       assert Checker.new(xml) { path }.findings.any? { |f| f[:code] == 'timed-text.image.invalid' }
+      File.write(path, '')
+      assert Checker.new(xml) { path }.findings.any? { |f| f[:code] == 'timed-text.image.invalid' }
       assert Checker.new(xml) { nil }.findings.any? { |f| f[:code] == 'timed-text.resource.missing' }
     end
   end

@@ -586,7 +586,7 @@ def inspect_pkl_asset_type(file, declared, namespace)
            else :mxf
            end
   else
-    header = File.binread(file, 12)
+    header = File.binread(file, 12) || ''.b
     kind = if header.start_with?("\x89PNG\r\n\x1a\n".b)
       :png
     elsif ["\x00\x01\x00\x00".b, 'OTTO', 'true', 'typ1'].include?(header.byteslice(0, 4))
