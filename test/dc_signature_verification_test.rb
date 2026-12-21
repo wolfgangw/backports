@@ -64,4 +64,28 @@ class DCSignatureVerificationTest < Minitest::Test
     xml = File.read(FIXTURE_PATH)
     refute_includes xml, '<SignatureMethod'
   end
+
+  def test_check_signature_value_verifies_rsa_pkcs1_via_openssl
+    require 'openssl'
+    require 'nokogiri'
+    key = OpenSSL::PKey::RSA.new(2048)
+    signed_info = '<SignedInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/></SignedInfo>'
+    c14n = Nokogiri::XML(signed_info).at_xpath('//*[local-name()="SignedInfo"]').canonicalize
+    valid_sig = key.sign(OpenSSL::Digest::SHA256.new, c14n)
+    doc = Nokogiri::XML(
+      "<Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\">#{signed_info}<SignatureValue>#{Base64.strict_encode64(valid_sig)}</SignatureValue></Signature>"
+    )
+    sig_ns = { 'xmlns' => 'http://www.w3.org/2000/09/xmldsig#' }
+
+    assert @verifier.send(:check_signature_value, doc, sig_ns, 'xmlns', key.public_key)
+
+    # Corrupting PKCS#1 v1.5 structure while keeping the digest tail must fail
+    digest = OpenSSL::Digest::SHA256.digest(c14n)
+    bad_block = "\x00\x01".b + ("\xff".b * (256 - 3 - digest.bytesize)) + "\x00".b + digest
+    forged = OpenSSL::BN.new(bad_block, 2).mod_exp(key.d, key.n).to_s(2).rjust(256, "\x00".b)
+    forged_doc = Nokogiri::XML(
+      "<Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\">#{signed_info}<SignatureValue>#{Base64.strict_encode64(forged)}</SignatureValue></Signature>"
+    )
+    refute @verifier.send(:check_signature_value, forged_doc, sig_ns, 'xmlns', key.public_key)
+  end
 end
