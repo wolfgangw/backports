@@ -50,7 +50,7 @@ module DcpInspect
               next if %w[CompositionMetadataAsset MainMarkers].include?(asset.node_name)
 
               asset_ns = asset.namespaces
-              asset_id = asset.xpath("#{cpl_ns_prefix}:Id", asset_ns).text.to_s.split(':').last.to_s
+              asset_id = MetadataChecks.identifier(asset.at_xpath("#{cpl_ns_prefix}:Id", asset_ns)&.text)
               next if asset_id.empty?
 
               key_id = asset.xpath("#{cpl_ns_prefix}:KeyId", asset_ns).text.to_s.split(':').last.to_s
@@ -88,13 +88,11 @@ module DcpInspect
           priorities[asset_id] || [type =~ %r{text/xml} ? 1 : 2, pkl_order, asset_id.to_s]
         end
 
-        def preview_cpl_model(inspection_run, xml, dict, pkl_id = nil)
+        def preview_cpl_model(inspection_run, xml, dict, pkl_id, cpl_id)
           return unless inspection_run && xml && xml.root && xml.root.namespace
 
           cpl_ns = xml.root.namespace.href
           cpl_ns_prefix = namespace_prefix(xml, cpl_ns)
-          cpl_id = xml.xpath("/#{cpl_ns_prefix}:CompositionPlaylist/#{cpl_ns_prefix}:Id").text.split(':').last
-          return if cpl_id.empty?
 
           cpl_path = dict ? dict[cpl_id] : nil
           cpl_file = cpl_path ? package(cpl_path) : nil
@@ -153,11 +151,10 @@ module DcpInspect
           end
         end
 
-        def cpl_inspect_xml(xml, dict, audio_stats, _package_dir, composition_summaries, findings, options, inspection_run = nil, context = {})
+        def cpl_inspect_xml(xml, dict, audio_stats, cpl_id, composition_summaries, findings, options, inspection_run = nil, context = {})
           context ||= {}
           cpl_ns = xml.root.namespace.href
           cpl_ns_prefix = namespace_prefix(xml, cpl_ns)
-          cpl_id = xml.xpath("/#{cpl_ns_prefix}:CompositionPlaylist/#{cpl_ns_prefix}:Id").text.split(':').last
           cpl_file = package(dict[cpl_id])
           composition_references = cpl_reel_asset_references(xml)
 
@@ -499,7 +496,11 @@ module DcpInspect
           dict = state[:dict]
           cpl_reel = "CPL #{cpl_id}: Reel #{reel_no}"
 
-          state[:cpl_model]&.reel(reel_no)
+          reel_model = state[:cpl_model]&.reel(reel_no)
+          if MetadataChecks.identifier(reel.at_xpath("#{cpl_ns_prefix}:Id")&.text).empty?
+            state[:findings].error("#{cpl_reel}: Reel Id missing ❌", subject: reel_model)
+            state[:cpl_errors] = true
+          end
           state[:reels_report] << "Reel #{reel_no}:"
           state[:reels_references][index] = {}
           durations = []
@@ -575,7 +576,16 @@ module DcpInspect
           record_reel_reference_flags(state, index, asset)
 
           asset_ns = asset.namespaces
-          asset_id = asset.xpath("#{cpl_ns_prefix}:Id", asset_ns).text.split(':').last
+          asset_id = MetadataChecks.identifier(asset.at_xpath("#{cpl_ns_prefix}:Id", asset_ns)&.text)
+          if asset_id.empty?
+            label = "Reel #{reel_no} #{asset.node_name}"
+            state[:findings].error("#{cpl_reel}: #{asset.node_name} Id missing ❌", subject: state[:cpl_model]&.reel(reel_no))
+            state[:broken_assets] << label
+            state[:referenced_assets] << { label => false }
+            state[:timing_complete] = false
+            state[:cpl_errors] = true
+            return
+          end
           check_cpl_pkl_hash_match(state, cpl_reel, asset, asset_ns, asset_id)
 
           intrinsic_duration = asset.xpath("#{cpl_ns_prefix}:IntrinsicDuration", asset_ns).text.to_i

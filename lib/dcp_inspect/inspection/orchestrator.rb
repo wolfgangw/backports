@@ -152,11 +152,14 @@ module DcpInspect
 
           am_base = File.dirname(am_file)
           am_ns = xml.root.namespace&.href
-          ns = { 'am' => am_ns.to_s }
-          am_id = xml.root.at_xpath('am:Id', ns)&.text.to_s.strip.split(':', -1).last
-          am_id = nil if am_id.to_s.empty?
+          unless am_ns
+            findings.error("Assetmap '#{am_file}' has no namespace")
+            return
+          end
+          ns = { 'am' => am_ns }
+          am_id = MetadataChecks.document_id(xml)
 
-          if am_id
+          unless am_id.empty?
             state[:ams] << am_id
             assetmap_model = inspection_run.assetmap(
               am_id,
@@ -222,8 +225,12 @@ module DcpInspect
 
         def process_assetmap_asset(asset, ns, am_id, am_ns, am_base, index, mapping, state, findings, inspection_run)
           failed = false
-          listed_id = asset.at_xpath('am:Id', ns)&.text.to_s.split(':').last.to_s
+          listed_id = MetadataChecks.identifier(asset.at_xpath('am:Id', ns)&.text)
           path = mapping.resolve(asset, listed_id)
+          if listed_id.empty?
+            findings.error("AM #{am_id}: Asset Id missing ❌: #{path}", subject: inspection_run.assetmaps[am_id])
+            return true
+          end
 
           if listed_id.downcase !~ MStr::Uuid_re
             findings.error("AM #{am_id}: Listed in Assetmap: Not a UUID: #{path}: #{listed_id}")
@@ -400,6 +407,14 @@ module DcpInspect
           pkl_state
         end
 
+        def document_identity_error(xml, expected_id)
+          return 'Document namespace missing' unless xml.root.namespace
+
+          id = MetadataChecks.document_id(xml)
+          return 'Document Id missing' if id.empty?
+          "Document Id #{id} does not match listed Id" unless id.casecmp?(expected_id)
+        end
+
         def process_packing_list(pkl_id, index, am_state, pkl_state, options, findings, inspection_run)
           pkl_errors = false
           dictionary = am_state[:dict][index]
@@ -424,6 +439,14 @@ module DcpInspect
               valid, schema_line = validate_document_schema(findings, xml, pkl_file, pkl_id, 'PKL', model: pkl_model, inspection_run: inspection_run)
               pkl_errors ||= !valid
               @logger.debug schema_line
+            end
+
+            if (reason = document_identity_error(xml, pkl_id))
+              message = "PKL #{pkl_id}: #{reason} ❌: #{pkl_file}"
+              findings.error(message, subject: pkl_model)
+              inspection_run.add_check(pkl_model, :identity, :error, message)
+              return unless pkl_namespace
+              pkl_errors = true
             end
 
             if record_xml_constraints(findings, xml, pkl_namespace == MStr::Smpte_pkl ? :smpte : :interop, "PKL #{pkl_id}", inspection_run, pkl_model)
@@ -459,14 +482,14 @@ module DcpInspect
 
             pkl_hashes = options.as_asset_store ? pkl_state[:store_hashes] : Hash.new { |hash, id| hash[id] = [] }
             pkl_assets.each do |asset|
-              id = asset.at_xpath('Id')&.text.to_s.split(':').last
+              id = MetadataChecks.identifier(asset.at_xpath('Id')&.text)
               digest = asset.at_xpath('Hash')&.text.to_s.gsub(/\s+/, '')
               pkl_hashes[id] << { pkl_id: pkl_id, hash: digest } unless id.to_s.empty? || digest.empty?
             end
 
             pkl_model.asset_count = pkl_assets.size
             @logger.debug "PKL #{pkl_id} lists #{amount('asset', pkl_assets.size)}"
-            pkl_asset_ids = pkl_assets.map { |asset| asset.xpath('Id').text.split(':').last }.reject(&:empty?)
+            pkl_asset_ids = pkl_assets.map { |asset| MetadataChecks.identifier(asset.at_xpath('Id')&.text) }.reject(&:empty?)
             pkl_dict = options.as_asset_store ? dictionary : dictionary.select { |id, _| pkl_asset_ids.include?(id) }
 
             hash_priorities = {}
@@ -522,7 +545,7 @@ module DcpInspect
 
         def preview_pkl_assets_and_cpls(pkl_assets, pkl_id, _index, dictionary, pkl_cpls, all_cpls, hash_priorities, findings, inspection_run)
           pkl_assets.each do |asset|
-            id = asset.xpath('Id').text.split(':').last
+            id = MetadataChecks.identifier(asset.at_xpath('Id')&.text)
             next if id.empty?
 
             type = asset.xpath('Type').text
@@ -545,9 +568,11 @@ module DcpInspect
 
             pkl_cpls << id unless pkl_cpls.include?(id)
             all_cpls << id unless all_cpls.include?(id)
-            register_cpl_hash_priorities(hash_priorities, cpl_xml, pkl_cpls.index(id) || 0)
             inspection_run.composition(id, packing_list_id: pkl_id, path: asset_path, absolute_path: asset_file, present: true)
-            preview_cpl_model(inspection_run, cpl_xml, dictionary, pkl_id)
+            next if document_identity_error(cpl_xml, id)
+
+            register_cpl_hash_priorities(hash_priorities, cpl_xml, pkl_cpls.index(id) || 0)
+            preview_cpl_model(inspection_run, cpl_xml, dictionary, pkl_id, id)
           end
         end
 
@@ -556,10 +581,10 @@ module DcpInspect
           listed_inc = 0
           actual_inc = 0
 
-          id = asset.xpath('Id').text.split(':').last
+          id = MetadataChecks.identifier(asset.at_xpath('Id')&.text)
           if id.empty?
-            findings.error("PKL #{pkl_id}: Asset Id missing ❌")
-            failed = true
+            findings.error("PKL #{pkl_id}: Asset Id missing ❌ (asset #{pkl_asset_order + 1})", subject: inspection_run.packing_lists[pkl_id])
+            return [0, 0, true]
           end
           type = asset.xpath('Type').text
           if type.empty?
@@ -569,7 +594,7 @@ module DcpInspect
 
           asset_path = dictionary[id]
           asset_file_for_model = asset_path ? package(asset_path) : nil
-          asset_model = id.empty? ? nil : inspection_run.asset(
+          asset_model = inspection_run.asset(
             id,
             packing_list_id: pkl_id,
             packing_list_path: asset_path,
@@ -821,6 +846,14 @@ module DcpInspect
             if File.exist?(cpl_file)
               xml = xml?(cpl_file)
               if xml
+                if (reason = document_identity_error(xml, cpl_id))
+                  model = inspection_run.compositions.fetch(cpl_id)
+                  message = "CPL #{cpl_id}: #{reason} ❌: #{cpl_file}"
+                  findings.error(message, subject: model)
+                  inspection_run.add_check(model, :composition, :error, message)
+                  validate_document_schema(findings, xml, cpl_file, cpl_id, 'CPL', model: model, inspection_run: inspection_run) if options.schema_validate
+                  next
+                end
                 title_node = xml.root.element_children.find { |node| node.name == 'ContentTitleText' && node.namespace&.href == xml.root.namespace&.href }
                 cpl_titles[cpl_id] = title_node&.text.to_s
 
@@ -838,7 +871,7 @@ module DcpInspect
                   cpl_context[:report_context] = options.as_asset_store ? 'Asset-store context' : "PKL context: #{context[:pkl_id]}"
                   cpl_context[:summary_context] = options.as_asset_store ? 'asset-store' : "PKL #{context[:pkl_id].split('-').first}"
                 end
-                _composition_summary, report = cpl_inspect_xml(xml, dictionary, audio_stats, @package_dir, composition_summaries, findings, options, inspection_run, cpl_context)
+                _composition_summary, report = cpl_inspect_xml(xml, dictionary, audio_stats, cpl_id, composition_summaries, findings, options, inspection_run, cpl_context)
               else
                 findings.error("PKL listed CPL is not XML ❌: #{cpl_file}: #{cpl_id}")
               end
