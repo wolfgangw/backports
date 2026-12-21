@@ -8,6 +8,7 @@ class CliOptionsTest < Minitest::Test
     arguments = %w[--nh --na --verbosity quiet /dcp]
     options = DcpInspect::CLI::Options.parse(arguments, program_name: "dcp_inspect")
 
+    assert_instance_of DcpInspect::Configuration, options
     refute options.check_hashes
     refute options.audio_analysis
     assert_equal ["quiet"], options.verbosity

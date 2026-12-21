@@ -148,7 +148,6 @@ PictureBitrateMaxDCISafe = ( PictureBitrateMaxDCI / 100 * ( 100 - PictureBitrate
 # Required libs
 required_libs = [
   'optparse',
-  'ostruct',
   'pathname',
   'shellwords',
   'openssl',

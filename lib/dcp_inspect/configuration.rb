@@ -6,7 +6,11 @@ module DcpInspect
 
     attr_accessor :check_hashes, :hash_limit, :skip_png_hashes, :image_analysis, :audio_analysis,
                   :j2k_headers, :schema_validate, :as_asset_store, :follow_symlinks, :verbosity, :tui,
-                  :dump_model
+                  :dump_model, :dump_result, :logfile, :logfile_append, :logfile_autolog,
+                  :overwrite_logfile, :debug
+
+    alias tfs tui
+    alias tfs= tui=
 
     def initialize(
       check_hashes: true,
@@ -20,7 +24,13 @@ module DcpInspect
       follow_symlinks: false,
       verbosity: %w[debug dev],
       tui: false,
-      dump_model: nil
+      dump_model: nil,
+      dump_result: nil,
+      logfile: nil,
+      logfile_append: nil,
+      logfile_autolog: nil,
+      overwrite_logfile: false,
+      debug: false
     )
       @check_hashes = check_hashes
       @hash_limit = hash_limit
@@ -34,7 +44,25 @@ module DcpInspect
       @verbosity = Array(verbosity).map(&:to_s)
       @tui = tui
       @dump_model = dump_model
+      @dump_result = dump_result
+      @logfile = logfile
+      @logfile_append = logfile_append
+      @logfile_autolog = logfile_autolog
+      @overwrite_logfile = overwrite_logfile
+      @debug = debug
       validate!
+    end
+
+    def check_hashes_limit
+      @hash_limit || :no_limit
+    end
+
+    def check_hashes_limit=(value)
+      @hash_limit = value == :no_limit ? nil : value
+    end
+
+    def verbosity_choices
+      VERBOSITY_CHOICES
     end
 
     def self.quick(**overrides)
